@@ -1,7 +1,7 @@
 // The open forest: one valley to explore. A dirt path runs from the start to the arch, and most stars are off it.
 // Distances are metres. x runs along the valley (start is low x, summit is high x), z goes right from the start.
 // Everything placed by hand is in the lists below, so a jump can be moved or resized in one line.
-import { landAt, rng, indexPieces, pointOn } from './level.js';
+import { landAt, rng, indexPieces, pointOn, along, topAt } from './level.js';
 import { Sim, R } from './sim.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
@@ -49,7 +49,8 @@ export function buildOpenForest() {
 
   layPath(L); shape(L);
   const g = L.land, ground = (x, z) => landAt(g, x, z);
-  const trail = (pts, step = 2.6, lift = 1.1) => { let left = step / 2; for (let i = 1; i < pts.length; i++) { const [a, b] = [pts[i - 1], pts[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]); for (; left < l; left += step) { const x = lerp(a[0], b[0], left / l), z = lerp(a[1], b[1], left / l); L.coins.push([x, ground(x, z) + lift, z]); } left -= l; } };
+  const deck = (x, z) => { let y = ground(x, z); for (const p of L.pieces) { const u = along(p, x, z); if (u >= 0) y = Math.max(y, topAt(p, u)); } return y; };   // the top of a bridge or stone, if there is one: build those before their coins
+  const trail = (pts, step = 2.6, lift = 1.1) => { let left = step / 2; for (let i = 1; i < pts.length; i++) { const [a, b] = [pts[i - 1], pts[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]); for (; left < l; left += step) { const x = lerp(a[0], b[0], left / l), z = lerp(a[1], b[1], left / l); L.coins.push([x, deck(x, z) + lift, z]); } left -= l; } };
   const air = (x0, z0, y0, x1, z1, y1, arc, n) => { for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; L.coins.push([lerp(x0, x1, t), lerp(y0, y1, t) + 4 * arc * t * (1 - t) + 1.2, lerp(z0, z1, t)]); } };
   const check = (x, z, deg) => L.checks.push({ x, y: ground(x, z), z, h: deg * Math.PI / 180 });
   const hint = (x, z, text) => L.hints.push({ x, y: ground(x, z), z, text });
@@ -59,7 +60,7 @@ export function buildOpenForest() {
   L.route.forEach((q, i) => { if (i > 9 && i % 44 < 24 && i % 3 === 0 && i < L.route.length - 48 && !(q.p[0] > 98 && q.p[0] < 128 && q.p[2] < -30)) { const n = L.route[i + 1].p, dx = n[0] - q.p[0], dz = n[2] - q.p[2], w = 1.9 * Math.sin(i * 0.14); L.coins.push([q.p[0] - dz * w, q.p[1] + 1.1, q.p[2] + dx * w]); } });
   star('Up for a hop', 44, ground(44, 2) + 4.4, 2); hint(34, 5, 'Tap to jump. Hold to go higher');
   check(74, -23, -52); check(134, -38.5, 10); check(161.5, 14, 95); check(205, 55, -5); check(236, 0, -92);
-  line(102, -40, 0.42, 0, 22, 5.5, 'wood', () => 0, 0.7); trail([[104, -40], [124, -40]], 2.6, 2);
+  line(102, -40, 0.42, 0, 22, 5.5, 'wood', () => 0, 0.7); trail([[104, -40], [122, -40]]);
 
   // Lookout hill, then roll off it and leap the river.
   trail([[49, -26], [47, -46], [45, -63]]); star('Lookout hill', 45, ground(45, -68) + 1.4, -68); check(45, -73, -2); hint(49, -30, 'Steep! Bring some speed');
@@ -72,7 +73,7 @@ export function buildOpenForest() {
   trail([[66, 34], [72, 62], [85, 78]]); rock(92.6, 78, 2.3, 0, 5); rock(99.6, 78, 2.3, 0.15, 5); star('Island', 110, 1.5, 78); pad(115.5, 78, 0, 25); air(117, 78, 0, 137, 78, 0, 11.5, 9); hint(83, 78, 'Small hops across the stones'); check(80, 74, 45);
 
   // The hidden hollow
-  trail(HOLLOW.line.slice(1)); star('Hidden hollow', 33, ground(33, 84) + 1.3, 84); rock(46.5, 47, 2.2, 3); rock(37, 40.5, 1.8, 2.2);
+  trail(HOLLOW.line.slice(1)); star('Hidden hollow', 33, ground(33, 84) + 1.3, 84); rock(48, 48.2, 2.2, 3); rock(37, 40.5, 1.8, 2.2);
 
   // Mushrooms up to the giant stump
   trail([[164, 8], [171, 8]]); pad(173, 8, 3, 17); rock(185, 8, 3.2, 7, 8); pad(185, 8, 7, 18.5); rock(198.4, 8, 5, 12, 13, 'stump'); star('Giant stump', 199.5, 13.4, 8); air(174, 8, 3, 184, 8, 7, 5, 5); air(186, 8, 7, 197, 8, 12, 5.5, 5); hint(166, 8, 'Mushrooms are bouncy. Go gently');
@@ -129,6 +130,7 @@ function plant(L) {
     if (y < -0.9 || g.P[k] < gap || hy > 1.5 || edgeDist(x, z) > 22) return false;
     if (CLEAR.some(c => segDist(x, z, c[0], c[1]) < c[2]) || lineDist(x, z, HOLLOW.line) < 5.5 || Math.hypot(x - 33, z - 84) < 9 || Math.hypot(x - BOWL.x, z - BOWL.z) < BOWL.r + 5 || Math.hypot(x - ISLE.x, z - ISLE.z) < ISLE.r + 4) return false;
     for (let i = 0; i < starts; i++) { const p = L.pieces[i]; if (p.kind === 'disc' && Math.hypot(p.x - x, p.z - z) < p.r + 4) return false; }
+    if (L.coins.some(c => Math.hypot(c[0] - x, c[2] - z) < 4.5) || L.checks.some(c => Math.hypot(c.x - x, c.z - z) < 7)) return false;
     return !L.trees.some(t => Math.hypot(t.x - x, t.z - z) < 3.4);
   };
   for (let n = 0; n < 16000 && L.trees.length < 640; n++) {
@@ -137,7 +139,7 @@ function plant(L) {
     const thick = 0.5 + 0.3 * wave(x * 1.3 + 9, z * 1.3), e = edgeDist(x, z); if (r() > (e > -8 ? 0.8 : clamp(thick, 0.05, 0.8)) || !ok(x, z, 2.4)) continue;
     const s = 0.85 + r() * 0.85; L.trees.push({ x, y: landAt(g, x, z), z, s, kind: r() < (x > 130 ? 0.85 : 0.5) ? 'pine' : 'round', turn: r() * 6 });
   }
-  for (let n = 0, c = 0; n < 900 && c < 26; n++) { const x = r() * 256, z = -96 + r() * 208; if (!ok(x, z, 4)) continue; const y = landAt(g, x, z), s = 0.9 + r() * 1.3; L.pieces.push({ kind: 'disc', x, y: y + 0.5 + s * 0.45, z, r: s, th: 3, look: 'rock' }); c++; }
+  for (let n = 0, c = 0; n < 900 && c < 14; n++) { const x = r() * 256, z = -96 + r() * 208; if (!ok(x, z, 7)) continue; const y = landAt(g, x, z), s = 1.9 + r() * 1.1; L.pieces.push({ kind: 'disc', x, y: y + 0.9 + s * 0.4, z, r: s, th: 4, look: 'rock' }); /* boulders only: nothing low enough to trip on */ c++; }
   for (const t of L.trees) L.pieces.push({ kind: 'disc', x: t.x, y: t.y + 5, z: t.z, r: 0.3 * t.s, th: 6, look: 'tree' });
 }
 

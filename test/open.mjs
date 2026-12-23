@@ -1,7 +1,7 @@
 // Rides the open forest without graphics. Checks the path, every star, getting unstuck, and that nobody leaves the map.
 // node test/open.mjs [star name part]   Each star line is a run a player could make: waypoints, target speed, jump places.
 import { buildOpenForest, OpenSim } from '../js/openforest.js';
-import { landAt } from '../js/level.js';
+import { landAt, along, topAt, piecesNear } from '../js/level.js';
 import { TUNE } from '../js/tuning.js';
 const L = buildOpenForest(), DT = 1 / 240, clamp = v => Math.max(-1, Math.min(1, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 let seed = 5; const rnd = (a, b) => { seed = (seed * 1664525 + 1013904223) >>> 0; return a + (b - a) * seed / 4294967296; };
@@ -35,6 +35,10 @@ if (process.argv[1]?.endsWith('open.mjs')) {
   let bad = 0;
   for (const name of L.starNames) if (!only || name.toLowerCase().includes(only)) { const why = {}; let ok = 0; for (let k = 0; k < N; k++) { const r = ride(name).run(); if (r) why[r] = (why[r] || 0) + 1; else ok++; } if (ok < N * 0.3) bad++; console.log(name.padEnd(18), `${ok}/${N}`, Object.entries(why).sort((a, b) => b[1] - a[1]).slice(0, 5).map(e => e.join(' x')).join('  ')); }
   if (!only) {
+    // Every coin sits above what you ride on, and no rock or tree stands in a line of coins or close to the path.
+    const hidden = L.coins.filter(([x, y, z]) => y < Math.max(landAt(L.land, x, z), ...piecesNear(L, x, z).filter(p => along(p, x, z) >= 0).map(p => topAt(p, along(p, x, z)))) + 0.6);
+    const props = L.pieces.filter(p => p.kind === 'disc' && (p.look === 'tree' || p.y - landAt(L.land, p.x, p.z) < 0.9 && p.y > 0.5)), trips = props.filter(p => L.coins.some(c => Math.hypot(c[0] - p.x, c[2] - p.z) < p.r + 2.5) || L.route.some(q => Math.hypot(q.p[0] - p.x, q.p[2] - p.z) < p.r + 4.5));
+    if (hidden.length || trips.length) bad++; console.log(`coins under something: ${hidden.length}, props in the riding line: ${trips.length}`, trips.map(p => `${p.look}@${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' '));
     // Ride the path. No star or trick is needed to reach the arch.
     for (const spd of [7, 10, 13]) { const s = new OpenSim(L, TUNE); let t = 0, i = 0; const w = []; while (t < 200 && s.mode !== 'done' && s.falls < 15) { let bd = 1e9; for (let k = Math.max(0, i - 25); k < Math.min(L.route.length, i + 25); k++) { const p = L.route[k].p, d = Math.hypot(p[0] - s.x, p[2] - s.z); if (d < bd) { bd = d; i = k; } } const q = L.route[Math.min(L.route.length - 1, i + 4 + Math.round(s.v * 0.3))].p; s.step({ fwd: clamp((spd - s.v) * 0.5), steer: clamp(wrap(Math.atan2(q[2] - s.z, q[0] - s.x) - s.h) * 2.2), hold: false, press: false }, DT); t += DT; for (const e of s.events) if (e.type === 'crash') w.push(`${e.kind}@${e.x.toFixed(0)},${e.z.toFixed(0)}`); s.events.length = 0; } if (s.mode !== 'done') bad++; console.log(`path at ${spd} m/s: ${s.mode} ${s.time.toFixed(0)}s falls ${s.falls} coins ${s.coins}/${L.coins.length} stars ${s.stars}`, w.slice(0, 6).join(' ')); }
     // From a standstill in low places, can you ride out?
