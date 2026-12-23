@@ -33,6 +33,7 @@ export class Audio {
   spring() { this.tone(140, 900, 0.35, 0.26, 'sine'); this.tone(210, 1200, 0.3, 0.1, 'triangle', 0.02); }
   flip(n) { [0, 4, 7, 12, 16].slice(0, 3 + n).forEach((s, i) => this.tone(523 * 2 ** (s / 12), 523 * 2 ** (s / 12), 0.28, 0.13, 'triangle', i * 0.055)); }
   wall() { this.tone(190, 620, 0.18, 0.24, 'triangle'); this.hiss(1400, 0.12, 0.35); }
+  hop(n) { const f = 392 * 2 ** (Math.min(n, 8) * 2 / 12); this.tone(f, f * 1.5, 0.16, 0.2, 'triangle'); this.tone(f * 2, f * 2, 0.12, 0.08, 'sine', 0.05); }
   whoosh(d) { this.tone(d > 0 ? 300 : 620, d > 0 ? 760 : 260, 0.34, 0.12, 'triangle'); this.hiss(2600, 0.32, 0.16); }
   star() { [0, 4, 7, 12, 7, 12, 16, 19].forEach((s, i) => this.tone(392 * 2 ** (s / 12), 392 * 2 ** (s / 12), 0.4, 0.14, 'triangle', i * 0.075)); }
   crash(k) { if (k === 'water') { this.hiss(3500, 0.7, 0.5); this.tone(300, 60, 0.4, 0.2); return; } this.hiss(1600, 0.22, 0.45); this.tone(420, 70, 0.5, 0.2, 'sawtooth'); this.tone(180, 160, 0.09, 0.2, 'square', 0.24); }

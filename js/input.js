@@ -5,7 +5,7 @@ const D = Math.PI / 180;
 
 export const SCHEMES = {
   drag: { name: 'Tilt + drag', fwd: 'thumb', steer: 'tilt', help: ['Tilt left and right to steer', 'Left thumb: drag up to go, down to brake', 'Right thumb: tap to jump, again in the air to flip'] },
-  tilt: { name: 'All tilt', fwd: 'tilt', steer: 'tilt', help: ['Tilt left and right to steer', 'Tilt away to go, toward you to brake', 'Tap to jump, hold to go higher', 'Tap again in the air to flip'] },
+  tilt: { name: 'All tilt', fwd: 'tilt', steer: 'tilt', help: ['Tilt left and right to steer', 'Tilt away: further is faster. Toward you: brake', 'Tap to jump, hold to go higher', 'Tap again in the air to flip'] },
   // Used by itself when there is no motion sensor.
   thumb: { name: 'Thumb only', fwd: 'thumb', steer: 'thumb', help: ['Left thumb: drag up to go, sideways to steer', 'Right thumb: tap to jump, hold to go higher', 'Keyboard: arrows or WASD, space to jump'] },
 };
@@ -39,9 +39,14 @@ export class Input {
     this.raw.roll = roll; this.raw.pitch = pitch;
     if (!this.live) { this.f.roll = roll; this.f.pitch = pitch; }
     const first = !this.live; this.live = true; if (first) this.onLive?.();
-    if (!this.zero) this.center();
+    if (!this.zero) { this.f = { ...this.raw }; this.avg = null; this.center(true); }
   }
-  center() { this.zero = { roll: clamp(this.raw.roll, -15, 15), pitch: this.raw.pitch }; this.f = { ...this.raw }; }
+  // Make the way the phone is held now the neutral position. Uses the last quarter second, so the tap itself doesn't skew it.
+  // fresh: starting to ride. Level is then level, unless the phone is clearly held at a slant.
+  center(fresh) {
+    const p = fresh || !this.avg ? this.raw : this.avg;
+    this.zero = { roll: fresh && Math.abs(p.roll) < 12 ? 0 : clamp(p.roll, -25, 25), pitch: p.pitch };
+  }
 
   down(e) {
     if (this.off) return;
@@ -63,12 +68,19 @@ export class Input {
     for (const k of ['roll', 'pitch']) {
       let d = this.raw[k] - this.f[k]; if (d > 180) d -= 360; if (d < -180) d += 360;
       const tau = T.tiltSmooth / (1 + Math.abs(d) * 1.2); this.f[k] += d * (1 - Math.exp(-dt / tau));
+      if (!this.avg) this.avg = { ...this.raw };
+      let q = this.raw[k] - this.avg[k]; if (q > 180) q -= 360; if (q < -180) q += 360; this.avg[k] += q * (1 - Math.exp(-dt / 0.12));
     }
-    const curve = v => { const a = Math.abs(v), d = T.deadzone; return a < d ? 0 : Math.sign(v) * Math.min(1, (a - d) / (1 - d)) ** 1.15; };
+    const curve = (v, d = T.deadzone, e = 1.15) => { const a = Math.abs(v); return a < d ? 0 : Math.sign(v) * Math.min(1, (a - d) / (1 - d)) ** e; };
     let fwd = 0, steer = 0; const z = this.zero || this.f;
+    let dp = this.f.pitch - z.pitch; if (dp > 180) dp -= 360; if (dp < -180) dp += 360;
+    // Only a big change of posture moves neutral by itself, far past full tilt either way.
+    if (this.zero && S.fwd === 'tilt' && Math.abs(dp) > T.fwdDeg * 2) { const o = Math.sign(dp) * (Math.abs(dp) - T.fwdDeg * 2); z.pitch += o; dp -= o; }
+    out.gx = clamp((this.f.roll - z.roll) / T.steerDeg, -1, 1); out.gy = clamp(dp / T.fwdDeg, -1, 1);   // for the on-screen gauge
     if (S.steer === 'tilt') steer = curve((this.f.roll - z.roll) / T.steerDeg);
-    if (S.fwd === 'tilt') fwd = curve((this.f.pitch - z.pitch) / T.fwdDeg);
-    if (this.stick) { if (S.fwd === 'thumb') fwd = curve(this.stick.y); if (S.steer === 'thumb') steer = curve(this.stick.x); }
+    if (S.fwd === 'tilt') fwd = curve(dp / T.fwdDeg, T.neutral, 1);
+    if (S.fwd === 'thumb') out.gy = 0;
+    if (this.stick) { if (S.fwd === 'thumb') out.gy = this.stick.y, fwd = curve(this.stick.y, T.neutral, 1);  if (S.steer === 'thumb') steer = curve(this.stick.x); }
     if (T.invertSteer) steer = -steer; if (T.invertFwd) fwd = -fwd;
     const K = this.keys, kx = (K.ArrowRight || K.KeyD ? 1 : 0) - (K.ArrowLeft || K.KeyA ? 1 : 0), ky = (K.ArrowUp || K.KeyW ? 1 : 0) - (K.ArrowDown || K.KeyS ? 1 : 0);
     this.kx = (this.kx || 0) + (kx - (this.kx || 0)) * Math.min(1, dt * 9); this.ky = (this.ky || 0) + (ky - (this.ky || 0)) * Math.min(1, dt * 9);

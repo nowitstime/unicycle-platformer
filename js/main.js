@@ -16,7 +16,7 @@ const SLIDERS = [
   ['steerDeg', 'Steering: tilt needed', 10, 45, 1, 'deg'], ['fwdDeg', 'Forward: tilt needed', 8, 40, 1, 'deg'], ['dragPx', 'Forward: thumb travel', 30, 140, 5, 'px'],
   ['turnFast', 'Turning at speed', 0.6, 2.4, 0.05, ''], ['turnSlow', 'Turning when slow', 1.2, 4, 0.1, ''], ['wobble', 'Balance difficulty', 0, 3, 0.1, ''],
   ['steadySpeed', 'Speed where you steady up', 2, 12, 0.5, 'm/s'],
-  ['leanAccel', 'Acceleration', 5, 24, 0.5, ''], ['drag', 'Coasting: drag', 0.01, 0.6, 0.01, ''], ['slopePull', 'Hill pull', 5, 35, 1, ''],
+  ['topSpeed', 'Top speed on the flat', 8, 28, 0.5, 'm/s'], ['accel', 'Acceleration', 3, 20, 0.5, ''], ['brake', 'Braking', 4, 25, 0.5, ''], ['drag', 'Coasting: drag', 0, 0.6, 0.01, ''], ['hopBoost', 'Timed hop: speed gained (0 = off)', 0, 4, 0.1, ''], ['slopePull', 'Hill pull', 5, 35, 1, ''],
   ['jump', 'Jump power', 6, 14, 0.25, ''], ['spin', 'Flip speed', 8, 22, 0.5, ''], ['flipLift', 'Flip lift', 0, 10, 0.5, ''],
   ['wallJump', 'Wall bounce: height (0 = off)', 0, 14, 0.5, ''], ['wallKeep', 'Wall bounce: speed kept', 0.4, 1.3, 0.05, ''],
   ['airPush', 'Air control: forward and back', 0, 20, 0.5, ''], ['airTurn', 'Air control: turning', 0, 2, 0.05, ''],
@@ -26,8 +26,10 @@ const DEFAULTS = { ...TUNE, scheme: 'tilt', dragPx: 70, sound: true };
 const T = { ...DEFAULTS }, saved = {};
 // Round one had different riding physics, so only its camera and tilt settings carry over.
 const oldSettings = () => { const o = JSON.parse(localStorage.getItem('uni.settings') || '{}'), r = {}; for (const k of ['steerDeg', 'fwdDeg', 'dragPx', 'camBack', 'camUp', 'camSide', 'sound']) if (k in o) r[k] = o[k]; return r; };
-try { Object.assign(saved, JSON.parse(localStorage.getItem('uni.settings2') || 'null') || oldSettings()); for (const k in saved) if (k in T) T[k] = saved[k]; } catch {}
-const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni.settings2', JSON.stringify(saved)); } catch {} };
+// Round two's coasting number belonged to the old speed model, so it goes back to the new default.
+const read2 = () => { const o = JSON.parse(localStorage.getItem('uni.settings2') || 'null'); if (o) delete o.drag; return o; };
+try { Object.assign(saved, JSON.parse(localStorage.getItem('uni.settings3') || 'null') || read2() || oldSettings()); for (const k in saved) if (k in T) T[k] = saved[k]; } catch {}
+const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni.settings3', JSON.stringify(saved)); } catch {} };
 
 // ---- Scene
 const renderer = new THREE.WebGLRenderer({ canvas: handOver($('c')), antialias: true, powerPreference: 'high-performance', stencil: false });
@@ -89,7 +91,7 @@ function updateScarf(dt, t) {
 }
 
 // ---- State shared by the loop and the menus
-let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, kick = 0, squash = 0, squashV = 0, hintT = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null;
+let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, kick = 0, push = 0, squash = 0, squashV = 0, hintT = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null;
 const DT = 1 / 240, inp = { fwd: 0, steer: 0, hold: false, press: false }, prev = {}, cur = {}, view = { h: 0, x: 0, y: 0, z: 0, up: 0, look: 0, fov: 0, init: false };
 const snap = o => { o.x = sim.x; o.y = sim.y; o.z = sim.z; o.h = sim.h; o.lean = sim.lean; o.side = sim.side; o.roll = sim.roll; }; snap(prev); snap(cur);
 const buzz = ms => { if (touch) try { navigator.vibrate?.(ms); } catch {} };
@@ -107,6 +109,7 @@ function handle(e) {
       else if (e.air > 1.5 && e.perfect) pop('Big air!'); break; }
     case 'coin': combo = comboT > 0 ? combo + 1 : 0; comboT = 1.3; audio.coin(combo); $('coins').textContent = sim.coins; { const p = level.coins[e.i]; coinT[e.i] = 0.001; burst(p[0], p[1], p[2], 4, [PAL.coin, '#fff6c0'], 2.5, 2.5, 0.09, 0.35); } break;
     case 'star': audio.star(); buzz(60); pop(sim.stars === level.stars.length ? 'Every star!' : level.starNames ? level.starNames[e.i] + '!' : 'Star!'); stars[e.i].visible = false; drawStars(); { const p = level.stars[e.i]; burst(p[0], p[1], p[2], 34, [PAL.star, '#fff', '#ffb52e'], 7, 7, 0.17, 1); } break;
+    case 'hop': audio.hop(e.n); buzz(15); kick = Math.max(kick, 0.35); pop(e.n > 1 ? `Hop x${e.n}` : 'Timed hop!'); burst(e.x, e.y - R, e.z, 8 + Math.min(12, e.n * 2), ['#fff', PAL.star], 5, 1.5, 0.11, 0.4); break;
     case 'touch': audio.land(4); squashV = -5; break;
     case 'wall': audio.wall(); squashV = 8; kick = 2; shake = 0.08; buzz(25); pop('Wall kick!'); burst(e.x, e.y + 0.3, e.z, 16, ['#fff', PAL.rockTop, PAL.dirtA], 5, 3, 0.14, 0.5); break;
     case 'flip': audio.whoosh(e.dir); kick = 1; buzz(12); burst(e.x, e.y + 0.6, e.z, 10, ['#fff', '#bfe9ff'], 4, 1.5, 0.1, 0.4); break;
@@ -117,7 +120,7 @@ function handle(e) {
     case 'crash': audio.crash(e.kind); buzz([30, 40, 60]); shake = e.kind === 'water' ? 0.1 : 0.4; { const w = OUCH[e.kind]; pop(w[Math.random() * w.length | 0]); }
       crashInfo = { ...e, t: 0, water: e.kind === 'water', by: 0, bv: Math.max(3.5, -e.vy * 0.3), uv: 2, bx: 0, ux: 0, v: Math.min(9, Math.hypot(e.vx, e.vz)) * (e.kind === 'wall' ? -0.35 : 0.7), uy: 0, spin: e.lean >= 0 ? 1 : -1 };
       burst(e.x, e.y, e.z, 26, crashInfo.water ? [PAL.foam, PAL.water, '#fff'] : [PAL.dirtA, '#fff', '#cfe3d0'], crashInfo.water ? 4 : 5, crashInfo.water ? 9 : 4, 0.17, 0.9); break;
-    case 'respawn': crashInfo = null; view.init = false; input.center(); snap(prev); snap(cur); squashV = 6; break;
+    case 'respawn': crashInfo = null; view.init = false; snap(prev); snap(cur); squashV = 6; break;   // neutral stays put: you are often still tilted when you land back
     case 'finish': audio.finish(); burst(e.x, e.y + 3, e.z, 60, [PAL.star, PAL.flag, '#fff', '#59c3ff', '#7be07b'], 9, 10, 0.18, 1.6); setTimeout(showEnd, 1700); break;
   }
 }
@@ -135,6 +138,7 @@ function update(dt) {
   const k = state === 'play' ? acc / DT : 1, mixv = n => prev[n] + (cur[n] - prev[n]) * k;
   const x = mixv('x'), y = mixv('y'), z = mixv('z'), h = prev.h + wrap(cur.h - prev.h) * k, lean = Math.abs(cur.lean - prev.lean) > 3 ? cur.lean : mixv('lean'), side = mixv('side');
 
+  push += ((state === 'play' ? inp.fwd : 0) - push) * ease(12, dt);        // the rider hunches forward or sits back with your tilt
   // Rider
   squashV += (-squash * 420 - squashV * 20) * Math.min(dt, 0.02); squash += squashV * Math.min(dt, 0.02);
   const inAir = !sim.ground && sim.mode !== 'crash', danger = clamp((Math.abs(wrap(lean)) - 0.3) / 0.6, 0, 1);
@@ -148,7 +152,7 @@ function update(dt) {
     rider.tilt.rotation.set(0, 0, 0); rider.tilt.position.set(0, 0, 0); rider.tilt.scale.setScalar(1);
     rider.body.position.set(c.bx + Math.sin(c.a) * -1.1, c.by + 1.1 - Math.cos(c.a) * 1.1, 0.2); rider.body.rotation.z = -c.a; rider.uni.position.set(c.ux, c.uy, 0); rider.uni.rotation.z = -c.ua;
   } else {
-    rider.body.position.set(0, 0, 0); rider.body.rotation.z = -clamp(lean, -0.5, 0.5) * 0.25 * (1 - air); rider.uni.position.set(0, 0, 0); rider.uni.rotation.z = 0;
+    rider.body.position.set(0, 0, 0); rider.body.rotation.z = (-clamp(lean, -0.5, 0.5) * 0.25 - push * 0.3) * (1 - air); rider.uni.position.set(0, 0, 0); rider.uni.rotation.z = 0;
     rider.tilt.rotation.set(side, 0, -lean); const p = 0.85 * air; rider.tilt.position.set(-Math.sin(lean) * p, p - Math.cos(lean) * p, 0);
     const q = clamp(squash, -0.35, 0.35); rider.tilt.scale.set(1 - q * 0.5, 1 + q, 1 - q * 0.5);
   }
@@ -178,7 +182,7 @@ function update(dt) {
   const V = view, menu = state === 'menu'; if (!V.init) { V.init = true; V.h = h; V.x = x; V.y = y; V.z = z; }
   V.h += wrap(h - V.h) * ease(kick > 0.4 ? 9 : inAir ? 4 : 7, dt); V.x += (x - V.x) * ease(26, dt); V.z += (z - V.z) * ease(26, dt); V.y += (y - V.y) * ease(inAir && y > V.y ? 5 : 11, dt);
   const fast = clamp(sim.v / 18, 0, 1), rise = clamp(hgt / 6, 0, 1); V.up += ((inAir ? rise * 1.6 : 0) - V.up) * ease(4, dt); V.look += ((sim.ground ? clamp(sim.slope, -0.6, 0.6) : -rise * 0.32) - V.look) * ease(4, dt); kick *= Math.exp(-3.5 * dt); V.fov += (fast * 13 + (sim.tuck ? 7 : 0) + kick * 3 - V.fov) * ease(6, dt);
-  const ang = menu ? V.h + 2.45 + Math.sin(clock * 0.25) * 0.25 : V.h, cx = Math.cos(ang), cz = Math.sin(ang), back = menu ? 4.6 : T.camBack + fast * 1.2, up = menu ? 1.5 : T.camUp + V.up, sd = menu ? (innerWidth > innerHeight ? -1.7 : 0) : T.camSide; shake *= Math.exp(-7 * dt);
+  const ang = menu ? V.h + 2.45 + Math.sin(clock * 0.25) * 0.25 : V.h, cx = Math.cos(ang), cz = Math.sin(ang), back = menu ? 4.6 : T.camBack + fast * 1.2 + push * 0.4, up = menu ? 1.5 : T.camUp + V.up - push * 0.25, sd = menu ? (innerWidth > innerHeight ? -1.7 : 0) : T.camSide; shake *= Math.exp(-7 * dt);
   let px = V.x - cx * back - cz * sd, pz = V.z - cz * back + cx * sd; let py = V.y + up; py = Math.max(py, landAt(level.land, px, pz) + 1);
   // Never let a wall come between the camera and the rider.
   let room = 1; if (!menu) for (let k = 2; k <= 10 && room === 1; k++) { const f = k / 10, ax = V.x + (px - V.x) * f, ay = V.y + 1 + (py - V.y - 1) * f, az = V.z + (pz - V.z) * f;
@@ -197,8 +201,17 @@ function update(dt) {
     for (const q of level.hints) if (!hinted.has(q) && Math.hypot(q.x - sim.x, q.z - sim.z) < 4.5) { hinted.add(q); let t = q.text; if (t === 'Tilt forward to roll' && SCHEMES[input.scheme].fwd === 'thumb') t = touch ? 'Drag up with your left thumb to roll' : 'Hold the up arrow to roll'; if (t.startsWith('Tilt left') && SCHEMES[input.scheme].steer === 'thumb') t = 'Steer left and right'; hint(t); }
     const st = input.stick; $('stick').hidden !== !st && ($('stick').hidden = !st);
     if (st) { $('stick').style.transform = `translate(${st.x0}px,${st.y0}px)`; $('stick').firstElementChild.style.transform = `translate(${SCHEMES[input.scheme].steer === 'thumb' ? st.x * 40 : 0}px,${-st.y * 40}px)`; }
-    if (input.live) $('level').firstElementChild.style.transform = `translateX(${inp.steer * 56}px)`;
+    gauge();
   }
+}
+
+// The tilt gauge: a dot in a circle, up is forward. Beside it, a bar for speed and a mark for the speed your tilt asks for.
+const G = { dot: $('dot').style, fill: $('fill').style, want: $('want').style, on: '', mph: -1 };
+function gauge() {
+  if (input.live) G.dot.transform = `translate(${(inp.gx * 36).toFixed(1)}px,${(-inp.gy * 36).toFixed(1)}px)`;
+  const top = T.topSpeed * 1.35, on = inp.fwd > 0 ? 'go' : inp.fwd < 0 ? 'brake' : 'idle', n = Math.round(Math.max(0, sim.v));
+  G.fill.transform = `scaleY(${clamp(sim.v / top, 0, 1).toFixed(3)})`; G.want.transform = `translateY(${(-88 * Math.max(0, inp.fwd) * T.topSpeed / top).toFixed(1)}px)`;
+  if (on !== G.on) $('gauge').dataset.on = G.on = on; if (n !== G.mph) $('speed').textContent = G.mph = n;
 }
 
 // ---- Frame timing. Resolution drops a little before the frame rate does.
@@ -242,8 +255,9 @@ const bestKey = () => levelId === 'trail' ? 'uni.best' : 'uni.best.' + levelId;
 const best = () => { try { return JSON.parse(localStorage.getItem(bestKey())); } catch { return null; } };
 // Ride the way the phone is being held, upright or sideways, and stop it rotating mid-turn. Menus may rotate.
 const holdWay = on => { if (touch) try { if (on) screen.orientation.lock(screen.orientation.type).catch(() => {}); else screen.orientation.unlock(); } catch {} };
-function play() { holdWay(true); state = 'play'; show(null); last = 0; seen = 0; $('level').style.display = input.live ? 'block' : 'none'; audio.start(); }
-function restart() { sim.reset(); input.center(); snap(prev); snap(cur); crashInfo = null; view.init = false; coinT.fill(0); update.done = false; hinted.clear(); stars.forEach(s => s.visible = true); drawStars(); $('coins').textContent = 0; lastSec = -1; }
+function play() { holdWay(true); state = 'play'; show(null); last = 0; seen = 0; tiltUi(); audio.start(); }
+function tiltUi() { $('center').hidden = $('pad').hidden = !input.live; }
+function restart() { sim.reset(); snap(prev); snap(cur); crashInfo = null; view.init = false; coinT.fill(0); update.done = false; hinted.clear(); stars.forEach(s => s.visible = true); drawStars(); $('coins').textContent = 0; lastSec = -1; }
 function showEnd() {
   if (sim.mode !== 'done' || state !== 'play') return; state = 'end'; const b = best(), nb = !b || sim.time < b; if (nb) try { localStorage.setItem(bestKey(), JSON.stringify(sim.time)); } catch {}
   const rows = [['Time', mm(sim.time) + '.' + (sim.time * 10 % 10 | 0) + (nb ? ' best!' : '')], ['Coins', `${sim.coins} of ${level.coins.length}`], ['Stars', `${sim.stars} of ${level.stars.length}`], ['Flips', sim.flips], ['Falls', sim.falls]];
@@ -267,10 +281,12 @@ function drawTune() {
 }
 $('keep').onclick = () => { sim.mode = 'ride'; play(); }; $('endMenu').onclick = $('toMenu').onclick = toMenu;
 $('gear').onclick = pause; $('close').onclick = play; $('again').onclick = () => { restart(); play(); }; $('restart').onclick = () => { restart(); play(); };
+// One tap while riding. It has its own spot, so it never counts as a jump.
+$('center').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); input.center(); buzz(20); const c = $('gauge').classList; c.remove('set'); void $('gauge').offsetWidth; c.add('set'); });
 $('recenter').onclick = () => { input.center(); $('recenter').textContent = 'Tilt center set'; setTimeout(() => $('recenter').textContent = 'Reset tilt center', 1200); };
 $('respawn').onclick = () => { sim.mode = 'ride'; sim.place(level.checks[sim.check], 3.5); crashInfo = null; view.init = false; snap(prev); snap(cur); play(); };
 $('sound').onclick = () => { save('sound', !T.sound); audio.mute(!T.sound); $('sound').textContent = 'Sound: ' + (T.sound ? 'on' : 'off'); };
-$('defaults').onclick = () => { for (const k in saved) delete saved[k]; Object.assign(T, DEFAULTS); try { localStorage.removeItem('uni.settings'); localStorage.removeItem('uni.settings2'); } catch {} drawTune(); };
+$('defaults').onclick = () => { for (const k in saved) delete saved[k]; Object.assign(T, DEFAULTS); try { localStorage.removeItem('uni.settings'); localStorage.removeItem('uni.settings2'); localStorage.removeItem('uni.settings3'); } catch {} drawTune(); };
 $('copy').onclick = async () => { const t = JSON.stringify(Object.fromEntries(Object.entries(T).filter(([k]) => T[k] !== DEFAULTS[k]))); try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copied'; } catch { $('perf').textContent = t; } setTimeout(() => $('copy').textContent = 'Copy settings', 1200); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 addEventListener('keydown', e => { if (e.code === 'Escape') state === 'play' ? pause() : state === 'tune' && play(); });
@@ -279,7 +295,7 @@ addEventListener('keydown', e => { if (e.code === 'Escape') state === 'play' ? p
 let perms = null, canTilt = touch, motion = 'unknown';
 const wait = (p, ms) => Promise.race([Promise.resolve(p).catch(() => null), new Promise(r => setTimeout(() => r(null), ms))]);
 const APP = window.claude ? 'Tilt is blocked here. It works in Chrome, but not inside the Claude app: open this page\'s link in Chrome. You can still ride with thumbs.' : 'No tilt signal. Open this page in Chrome and allow motion sensors for it (site settings, next to the address). You can still ride with thumbs.';
-input.onLive = () => { canTilt = true; $('note').textContent = ''; if (state === 'menu') $('go').textContent = 'Ride'; drawSchemes(); if (state === 'play') $('level').style.display = 'block'; };
+input.onLive = () => { canTilt = true; $('note').textContent = ''; if (state === 'menu') $('go').textContent = 'Ride'; drawSchemes(); if (state === 'play') tiltUi(); };
 async function initMotion() {
   if (touch && window.claude?.use) { perms = await wait(window.claude.use('permissions'), 4000); if (perms?.state) motion = await wait(perms.state('motion'), 2000) || 'unknown'; if (typeof motion === 'object') motion = motion.state || 'unknown'; }
   if (motion === 'granted') input.listen();
@@ -295,7 +311,7 @@ $('go').onclick = async () => {
     if (!input.live) { canTilt = false; drawSchemes(); $('note').textContent = motion === 'denied' ? 'Motion was not allowed, so tilt is off. You can turn it on in this page\'s Permissions menu, or ride with thumbs.' : APP; $('go').textContent = 'Ride with thumbs'; return; }
   }
   if (touch) try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
-  await new Promise(r => setTimeout(r, touch ? 250 : 0)); input.center(); $('go').textContent = 'Ride'; play();
+  await new Promise(r => setTimeout(r, touch ? 250 : 0)); input.center(true); $('go').textContent = 'Ride'; play();
 };
 $('go').textContent = 'Getting ready'; drawSchemes(); drawLevels(); update(0.001); ticker = startClock(frame); initMotion();
 window.__game = { get sim() { return sim; }, get level() { return level; }, get world() { return world; }, setLevel, input, inp, T, update, render: () => renderer.render(scene, cam), info: renderer.info, get report() { return { ...report, scale }; }, play, pause, view, get state() { return state; } };

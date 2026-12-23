@@ -21,7 +21,7 @@ export class Sim {
     Object.assign(this, {
       x: c.x, y: c.y + R, z: c.z, h: c.h, v, vx: v * Math.cos(c.h), vz: v * Math.sin(c.h), vy: 0,
       lean: 0, spin: 0, side: 0, ground: null, slope: 0, floor: c.y, coyote: 0, buffer: 0, held: 0,
-      jumping: false, tuck: false, flipTo: null, lifted: false, sideV: 0, wallTap: 0, cling: null, airTime: 0, safe: v ? 1.8 : 0, danger: false, crashT: 0, padT: 0,
+      jumping: false, tuck: false, flipTo: null, lifted: false, sideV: 0, landT: 9, hops: 0, wallTap: 0, cling: null, airTime: 0, safe: v ? 1.8 : 0, danger: false, crashT: 0, padT: 0,
     });
     this.ground = this.under(c.x, c.z, c.y + 0.5);
   }
@@ -68,7 +68,7 @@ export class Sim {
     const off = vx * n[0] + vz * n[1]; if (off < 4) { vx += n[0] * (4 - off); vz += n[1] * (4 - off); }   // always clear of the wall
     const sp = Math.hypot(vx, vz), k = Math.max(1, T.wallMin / sp); this.vx = vx * k; this.vz = vz * k; this.v = sp * k;
     this.h = Math.atan2(this.vz, this.vx); this.vy = T.wallJump; this.airTime = 0; this.jumping = true; this.held = 0.0001;
-    this.wallTap = 0; this.buffer = 0; this.cling = null; this.flipTo = null; this.lifted = false; this.side = -this.side;
+    this.wallTap = 0; this.buffer = 0; this.landT = 9; this.cling = null; this.flipTo = null; this.lifted = false; this.side = -this.side;
     this.emit('wall', { nx: n[0], nz: n[1] });
   }
   inWater() {
@@ -129,14 +129,15 @@ export class Sim {
     let st = clamp((this.v - 0.8) / (T.steadySpeed - 0.8), 0, 1); st = st * st * (3 - 2 * st);
     const kp = mix(9, 28, st), kd = mix(3.6, 5.8, st), w = this.safe > 0 ? 0 : T.wobble;
     const noise = Math.sin(this.clock * 2.3) + Math.sin(this.clock * 3.7 + 1) * 0.6 + Math.sin(this.clock * 0.83 + 2) * 1.3;
-    const tip = this.started && w ? mix(9 + 4 * w, 9 * Math.min(w, 2.4), st) : 0;
+    const tip = this.started && w ? mix(9 + 2.8 * w, 9 * Math.min(w, 2.4), st) : 0;
     this.spin += (kp * (fwd * T.maxLean - this.lean) - kd * this.spin + tip * this.lean + (this.started ? (1.25 - 0.95 * st) * w * noise : 0)) * dt;
     this.lean += this.spin * dt;
 
     const y0 = this.y - R, sl = this.slopeAt(this.x, this.z, y0, c, s), cos = 1 / Math.hypot(1, sl), sin = sl * cos;
     // Hitting a slope rocks you back, dropping into one tips you forward.
     this.spin -= clamp(sl - this.slope, -0.3, 0.3) * 1.2 * w * st; this.slope = sl;
-    this.v += (this.lean * T.leanAccel - T.drag * (this.ground.land ? T.grassDrag : 1) * this.v - T.dragSq * this.v * Math.abs(this.v) - T.slopePull * sin) * dt;
+    this.v += (this.drive(fwd, T.drag * (this.ground.land ? T.grassDrag : 1) * this.v + T.dragSq * this.v * Math.abs(this.v)) + (this.lean - fwd * T.maxLean) * 4 - T.slopePull * sin) * dt;
+    if ((this.landT += dt) > T.hopWindow + 0.02) this.hops = 0;
     this.v = clamp(this.v, -3.5, 26);
 
     const a = Math.abs(this.lean);
@@ -147,7 +148,7 @@ export class Sim {
     }
     this.vx = this.v * cos * c; this.vz = this.v * cos * s; this.vy = this.v * sin;
     this.coyote = T.coyote; this.airTime = 0; this.floor = y0;
-    if (this.buffer > 0) return this.doJump();
+    if (this.buffer > 0) return this.doJump(fwd);
 
     const nx = this.x + this.vx * dt, nz = this.z + this.vz * dt;
     if (this.blocked(nx, nz, y0, STEP)) {
@@ -165,8 +166,21 @@ export class Sim {
     this.ground = p; this.y = top + R;
     this.checkPads();
   }
+  // Push along the ground for this much tilt. drag is what the ground takes away.
+  drive(fwd, drag) {
+    const T = this.T, want = fwd * T.topSpeed;
+    if (fwd < 0) return this.v > 0.3 ? fwd * T.brake - drag : clamp((fwd * 2.5 - this.v) * 3, -4, 4);
+    if (this.v < want) return Math.min(T.accel, (want - this.v) * 2.5);
+    return -drag - Math.sign(this.v) * Math.min(T.settle, Math.abs(this.v - want) * 0.8);
+  }
   leave() { this.ground = null; this.jumping = false; this.flipTo = null; this.lifted = false; this.emit('leave'); }
-  doJump() {
+  doJump(fwd = 0) {
+    // Jumping again right as you land cleanly keeps the bounce and adds a little speed.
+    const T = this.T;
+    if (T.hopBoost > 0 && this.landT <= T.hopWindow && fwd >= 0 && this.v > 4) {
+      const v = Math.max(this.v, Math.min(this.v + T.hopBoost, T.hopMax)), k = v / this.v; this.v = v; this.vx *= k; this.vz *= k; this.hops++; this.emit('hop', { n: this.hops });
+    } else this.hops = 0;
+    this.landT = 9;
     this.ground = null; this.buffer = 0; this.coyote = 0; this.jumping = true; this.tuck = false; this.flipTo = null; this.lifted = false; this.held = 0.0001;
     this.vy = Math.max(this.vy, 0) * 0.75 + this.T.jump; this.airTime = 0; this.emit('jump');
   }
@@ -199,7 +213,7 @@ export class Sim {
     this.vy = Math.max(this.vy - g * dt, -32);
     // Steering bends the flight path a little; leaning stretches or shortens it.
     const cr = Math.cos(rate * dt), sr = Math.sin(rate * dt), vx = this.vx * cr - this.vz * sr, vz = this.vx * sr + this.vz * cr;
-    const c = Math.cos(this.h), s = Math.sin(this.h), f = vx * c + vz * s, push = f > 20 && fwd > 0 || f < -2 && fwd < 0 ? 0 : fwd * T.airPush * dt;
+    const c = Math.cos(this.h), s = Math.sin(this.h), f = vx * c + vz * s, push = fwd > 0 ? Math.min(Math.max(0, fwd * T.topSpeed - f), fwd * T.airPush * dt) : f < -2 ? 0 : fwd * T.airPush * dt;
     this.vx = vx + c * push; this.vz = vz + s * push; this.v = f + push;
 
     // Tap in the air = flip, the way you are leaning. Keep holding, or tap again, for another turn.
@@ -258,6 +272,7 @@ export class Sim {
     const perfect = Math.abs(err) < T.landPerfect;
     this.ground = p; this.jumping = false; this.tuck = false; this.flipTo = null; this.slope = sl;
     this.v = Math.max(run, Math.min(this.v, 3));
+    this.landT = perfect && air > 0.3 ? 0 : 9;
     if (perfect) this.spin *= 0.2; else { this.spin = clamp(err * 3, -2.5, 2.5); this.v *= 0.85; }
     // A heavy landing jolts you, so brace by leaning against it.
     if (this.safe <= 0) this.spin += clamp((impact - 9) * 0.09, 0, 1.3) * T.wobble * (this.v < 0 ? -1 : 1);
