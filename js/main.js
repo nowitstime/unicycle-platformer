@@ -198,7 +198,7 @@ function update(dt) {
   cam.position.set(px + (Math.random() - 0.5) * shake, py + (Math.random() - 0.5) * shake, pz);
   look.set(V.x + cx * 5 - cz * sd * 0.6, V.y + (menu ? 0.4 : 1.1 + V.look * 4), V.z + cz * 5 + cx * sd * 0.6); cam.up.set(0, 1, 0); cam.lookAt(look); if (!menu) cam.rotateZ(-side * 0.1);
   const fov = cam.baseFov + (menu ? -14 : V.fov); if (Math.abs(fov - cam.fov) > 0.02) { cam.fov = fov; cam.updateProjectionMatrix(); }
-  world.tick(clock); world.back.position.set(cam.position.x, cam.position.y - 12, cam.position.z);
+  world.tick(clock, V.x, V.y, V.z); world.back.position.set(cam.position.x, cam.position.y - 12, cam.position.z);
 
   // HUD. The page is only touched when something changed.
   if (redoT > 0 && state === 'play' && (redoT -= dt) <= 0) $('redo').classList.remove('now');

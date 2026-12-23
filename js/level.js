@@ -176,6 +176,16 @@ export function landAt(g, x, z) {
   return u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
 }
 
+// Takes out trees you could only see too late: on the banks of water, and where a ramp throws you.
+export function thinTrees(L) {
+  const g = L.land, wet = (x, z) => L.rivers.some(w => { const dx = x - w.x, dz = z - w.z; return Math.abs(dx * w.cos + dz * w.sin) < w.half + 3 && Math.abs(dz * w.cos - dx * w.sin) < w.span && landAt(g, x, z) < w.y; });
+  const ramps = L.pieces.filter(p => p.kind === 'line' && p.look === 'wood' && p.f(1) > 1);
+  L.trees = L.trees.filter(t => {
+    for (let a = 0; a < 12; a++) for (const d of [2.5, 5]) if (wet(t.x + Math.cos(a * TAU / 12) * d, t.z + Math.sin(a * TAU / 12) * d)) return false;
+    return !ramps.some(p => { const dx = t.x - p.x, dz = t.z - p.z, u = dx * p.cos + dz * p.sin; return u > 0 && u < p.len + 45 && Math.abs(dz * p.cos - dx * p.sin) < p.hw + 3; });
+  });
+}
+
 function plantTrees(L) {
   const r = rng(7), g = L.land;
   for (let n = 0; n < 9000 && L.trees.length < 620; n++) {
@@ -187,6 +197,7 @@ function plantTrees(L) {
     if (L.trees.some(t => Math.hypot(t.x - x, t.z - z) < 2.8)) continue;
     const s = 0.8 + r() * 0.7, y = landAt(g, x, z); L.trees.push({ x, y, z, s, kind: r() < 0.72 ? 'pine' : 'round', turn: r() * 6 });
   }
+  thinTrees(L);
   for (const t of L.trees) L.pieces.push({ kind: 'disc', x: t.x, y: t.y + 5, z: t.z, r: 0.3 * t.s, th: 6, look: 'tree' });
 }
 

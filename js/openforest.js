@@ -1,7 +1,7 @@
 // The open forest: one valley to explore. A dirt path runs from the start to the arch, and most stars are off it.
 // Distances are metres. x runs along the valley (start is low x, summit is high x), z goes right from the start.
 // Everything placed by hand is in the lists below, so a jump can be moved or resized in one line.
-import { landAt, rng, indexPieces, pointOn, along, topAt } from './level.js';
+import { thinTrees, landAt, rng, indexPieces, pointOn, along, topAt } from './level.js';
 import { Sim, R } from './sim.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
@@ -140,6 +140,7 @@ function plant(L) {
     const s = 0.85 + r() * 0.85; L.trees.push({ x, y: landAt(g, x, z), z, s, kind: r() < (x > 130 ? 0.85 : 0.5) ? 'pine' : 'round', turn: r() * 6 });
   }
   for (let n = 0, c = 0; n < 900 && c < 14; n++) { const x = r() * 256, z = -96 + r() * 208; if (!ok(x, z, 7)) continue; const y = landAt(g, x, z), s = 1.9 + r() * 1.1; L.pieces.push({ kind: 'disc', x, y: y + 0.9 + s * 0.4, z, r: s, th: 4, look: 'rock' }); /* boulders only: nothing low enough to trip on */ c++; }
+  thinTrees(L);
   for (const t of L.trees) L.pieces.push({ kind: 'disc', x: t.x, y: t.y + 5, z: t.z, r: 0.3 * t.s, th: 6, look: 'tree' });
 }
 

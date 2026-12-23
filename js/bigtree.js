@@ -5,7 +5,7 @@
 //
 // Places are written as [angle, distance from the tree, height]. Angles are degrees, metres for the rest, and riding the path goes up in angle.
 // The path is the easy way round. Outside it runs a faster line: high road > gully > lake leap > rollers > lookout > back to the start.
-import { landAt, rng, indexPieces, pointOn, along } from './level.js';
+import { thinTrees, landAt, rng, indexPieces, pointOn, along } from './level.js';
 import { OpenSim } from './openforest.js';
 import { R } from './sim.js';
 
@@ -154,6 +154,7 @@ function plant(L, lanes, gully, lake, clear) {
     if ((e < -9 && clump < 0.55) || !ok(x, z, e)) continue;
     put(x, z, 1.05 + r() * 0.8, r() < 0.6 ? 'pine' : 'round');
   }
+  thinTrees(L);
   for (const t of L.trees) L.pieces.push({ kind: 'disc', x: t.x, y: t.y + 5, z: t.z, r: 0.3 * t.s, th: 6, look: 'tree' });
 }
 

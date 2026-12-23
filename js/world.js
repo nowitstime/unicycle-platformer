@@ -19,7 +19,9 @@ const SUN = [-0.6, 1, -0.45];                                        // directio
 // Collects triangles. tri, quad and geo give each triangle one colour and a hard-edged look.
 // tri3 and soft take a colour and a direction per corner, for blended colours and rounded shapes.
 export class Mesher {
-  constructor() { this.p = []; this.c = []; this.n = []; }
+  constructor() { this.p = []; this.c = []; this.n = []; this.crowns = []; }
+  // Marks everything added by fn as one tree crown that can shrink to (x,y,z), so it never hides the rider. s is the tree's size.
+  crown(x, y, z, s, fn) { const from = this.p.length / 3; fn(); this.crowns.push([from, this.p.length / 3, x, y, z, 1 + s]); }
   tri(a, b, c, color, k = 1) { const q = C(color), w = [q.r * k, q.g * k, q.b * k]; this.tri3(a, b, c, w, w, w); }
   quad(a, b, c, d, color, k) { this.tri(a, b, c, color, k); this.tri(a, c, d, color, k); }
   tri3(a, b, c, ca, cb, cc, na, nb, nc) {
@@ -48,13 +50,25 @@ export class Mesher {
       for (;; h = h + 1 & size - 1) { const o = slot[h]; if (o < 0) { slot[h] = n; index[i] = n++; break; } let k = 0; while (k < 9 && bits[o * 9 + k] === bits[w + k]) k++; if (k === 9) { index[i] = o; break; } }
     }
     const g = new THREE.BufferGeometry(), part = o => { const a = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) a[i * 3 + k] = src[i * 9 + o + k]; return new THREE.BufferAttribute(a, 3); };
-    g.setAttribute('position', part(0)); g.setAttribute('normal', part(3)); g.setAttribute('color', part(6)); g.setIndex(new THREE.BufferAttribute(n < 65536 ? new Uint16Array(index) : index, 1)); g.computeBoundingSphere(); return g;
+    g.setAttribute('position', part(0)); g.setAttribute('normal', part(3)); g.setAttribute('color', part(6)); if (this.crowns.length) { const h = new Float32Array(n * 4); for (const [a, b, ...hub] of this.crowns) for (let i = a; i < b; i++) h.set(hub, index[i] * 4); g.setAttribute('hub', new THREE.BufferAttribute(h, 4)); }
+    g.setIndex(new THREE.BufferAttribute(n < 65536 ? new Uint16Array(index) : index, 1)); g.computeBoundingSphere(); return g;
   }
 }
 export const M = (x = 0, y = 0, z = 0, sx = 1, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
 
+// Tree crowns that would cover the rider, or the ground just ahead, shrink to a tuft on their trunk. The trunk is the part you can hit, so it stays.
+// This moves corners only, so no see-through drawing is needed and fewer pixels get painted. hub: where the crown shrinks to, and 1 + tree size (meshes without crowns read 1).
+const rider = { value: new THREE.Vector3(0, -999, 0) };
+const clearView = mat => { mat.onBeforeCompile = s => { s.uniforms.rider = rider; s.vertexShader = 'uniform vec3 rider; attribute vec4 hub;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+  if (hub.w > 1.01) {
+    vec2 way = rider.xz - cameraPosition.xz, off = hub.xz - cameraPosition.xz; float len = max(length(way), 0.1), wide = 1.9 * (hub.w - 1.0); way /= len;
+    float ahead = dot(off, way), side = abs(off.x * way.y - off.y * way.x), room = wide + 0.4 + 0.42 * clamp(ahead, 3.5, len) * (1.0 - smoothstep(len, len + 6.0, ahead));
+    float keep = max(smoothstep(room, room + 1.6, side), smoothstep(len + 5.0, len + 11.0, ahead));
+    transformed = mix(hub.xyz, transformed, mix(0.2, 1.0, keep));
+  }`); }; return mat; };
+
 export function buildWorld(L, scene) {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true }), r = rng(3);
+  const mat = clearView(new THREE.MeshLambertMaterial({ vertexColors: true })), r = rng(3);
   // Everything goes into square chunks, so what is off screen costs nothing.
   const chunks = new Map(), SZ = 48;
   const chunk = (x, z) => { const k = Math.floor(x / SZ) + ',' + Math.floor(z / SZ); if (!chunks.has(k)) chunks.set(k, new Mesher()); return chunks.get(k); };
@@ -140,8 +154,10 @@ export function buildWorld(L, scene) {
   for (const t of L.trees) {
     const m = chunk(t.x, t.z), s = t.s, pick = times(rgb(PAL[t.kind][Math.floor(r() * 3)]), 0.92 + r() * 0.16), warm = mix(pick, gH, 0.45);
     m.soft(stalk, (x, y) => times(bark, y > 0 ? 0.6 : 1), M(t.x, t.y + 0.7 * s, t.z, 0.28 * s, 2.4 * s, 0.28 * s));
+    m.crown(t.x, t.y + 1.96 * s, t.z, s, () => {
     if (t.kind === 'pine') for (let k = 0; k < 3; k++) m.soft(cone, (x, y) => y > 0 ? times(pick, k === 2 ? 1.25 : 0.7) : x * x < 1e-6 ? times(pick, 0.45) : mix(pick, warm, 0.25 + k * 0.2), M(t.x, t.y + (2.5 + k * 1.35) * s, t.z, (1.75 - k * 0.45) * s, 2.3 * s, (1.75 - k * 0.45) * s, 0, t.turn + k));
     else { const leaf = lift => (x, y) => y < 0 ? times(pick, 0.62 + 0.38 * (y + 1) + lift) : mix(times(pick, 1 + lift), warm, y * 0.8); m.soft(ball, leaf(0), M(t.x, t.y + 3.4 * s, t.z, 1.9 * s, 1.7 * s, 1.9 * s, 0, t.turn)); m.soft(ball, leaf(0.06), M(t.x + 0.9 * s, t.y + 4.4 * s, t.z + 0.3, 1.2 * s, 1.1 * s, 1.2 * s, 0, t.turn)); }
+    });
   }
   // Grass blades and flowers. No loose pebbles: anything that looks like a rock is one you can hit.
   const peb = new THREE.DodecahedronGeometry(1, 0), bud = new THREE.OctahedronGeometry(1, 0), UP = [0, 1, 0];
@@ -193,7 +209,7 @@ export function buildWorld(L, scene) {
 
   scene.fog = new THREE.Fog(PAL.fog, 55, 210);
   scene.add(new THREE.HemisphereLight('#d6eeff', '#86a05c', 1.65)); const sun = new THREE.DirectionalLight(PAL.sun, 2.5); sun.position.set(...SUN); scene.add(sun);
-  return { mat, pads, flags, back, tris, tick(t) { tide.value = t; } };
+  return { mat, pads, flags, back, tris, tick(t, x, y, z) { tide.value = t; if (x !== undefined) rider.value.set(x, y, z); } };
 }
 
 // The rider. Faces +x. Body leans around the wheel hub.
