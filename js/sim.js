@@ -1,7 +1,7 @@
 // All game rules and physics. No graphics in here, so it can be tested on its own.
 import { along, topAt, landAt, piecesNear } from './level.js';
 export const R = 0.42;            // wheel radius
-const STEP = 0.32;                // bumps lower than this are rolled over
+const STEP = 0.32;                // bumps lower than this are not even felt
 const LAND = { look: 'grass', land: true };
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -21,7 +21,7 @@ export class Sim {
     Object.assign(this, {
       x: c.x, y: c.y + R, z: c.z, h: c.h, v, vx: v * Math.cos(c.h), vz: v * Math.sin(c.h), vy: 0,
       lean: 0, spin: 0, side: 0, ground: null, slope: 0, floor: c.y, coyote: 0, buffer: 0, held: 0,
-      jumping: false, tuck: false, flipTo: null, lifted: false, sideV: 0, landT: 9, hops: 0, wallTap: 0, cling: null, airTime: 0, safe: v ? 1.8 : 0, danger: false, crashT: 0, padT: 0,
+      jumping: false, tuck: false, flipTo: null, lifted: false, sideV: 0, landT: 9, hops: 0, wallTap: 0, cling: null, brush: null, grazeT: 0, sy: c.y + R, airTime: 0, safe: v ? 1.8 : 0, danger: false, crashT: 0, padT: 0,
     });
     this.ground = this.under(c.x, c.z, c.y + 0.5);
   }
@@ -69,7 +69,7 @@ export class Sim {
     const sp = Math.hypot(vx, vz), k = Math.max(1, T.wallMin / sp); this.vx = vx * k; this.vz = vz * k; this.v = sp * k;
     this.h = Math.atan2(this.vz, this.vx); this.vy = T.wallJump; this.airTime = 0; this.jumping = true; this.held = 0.0001;
     this.wallTap = 0; this.buffer = 0; this.landT = 9; this.cling = null; this.flipTo = null; this.lifted = false; this.side = -this.side;
-    this.emit('wall', { nx: n[0], nz: n[1] });
+    this.brush = null; this.emit('wall', { nx: n[0], nz: n[1] });
   }
   inWater() {
     for (const r of this.level.rivers) if (this.y - R < r.y - 0.15) {
@@ -78,9 +78,10 @@ export class Sim {
     }
     return false;
   }
+  // Measured over a longer stretch when fast, so small dents don't rattle you.
   slopeAt(x, z, y, c, s) {
-    const e = 0.35, a = this.under(x + c * e, z + s * e, y + 0.6) && this.hit > y - 0.8 ? this.hit : NaN;
-    const b = this.under(x - c * e, z - s * e, y + 0.6) && this.hit > y - 0.8 ? this.hit : NaN;
+    const e = 0.35 + Math.min(1, Math.abs(this.v) * 0.04), a = this.under(x + c * e, z + s * e, y + 0.6) && this.hit > y - 0.5 - e ? this.hit : NaN;
+    const b = this.under(x - c * e, z - s * e, y + 0.6) && this.hit > y - 0.5 - e ? this.hit : NaN;
     if (a === a && b === b) return (a - b) / (2 * e);
     return a === a ? (a - y) / e : b === b ? (y - b) / e : 0;
   }
@@ -103,15 +104,15 @@ export class Sim {
       if (this.started) this.time += dt;
       if (input.press) this.buffer = T.buffer;
     }
-    this.buffer -= dt; this.safe -= dt; this.padT -= dt;
+    this.buffer -= dt; this.safe -= dt; this.padT -= dt; this.grazeT -= dt;
     this.held = hold ? this.held + dt : 0;
 
     const quick = clamp(Math.abs(this.v) / 13, 0, 1);
-    const rate = steer * mix(T.turnSlow, T.turnFast, quick) * (this.ground ? 1 : T.airTurn);
+    const rate = steer * mix(T.turnSlow, T.turnFast, quick) * Math.min(1, (16 / Math.max(1, Math.abs(this.v))) ** 0.6) * (this.ground ? 1 : T.airTurn);
     this.h += rate * dt;
     // Sideways balance: you bank into turns, sway when slow, and wash out if you yank a fast turn.
     const wob = this.safe > 0 || !this.started ? 0 : T.wobble, slow = 1 - quick;
-    const bank = rate * (2 + Math.abs(this.v)) * 0.045 + (this.ground ? wob * slow * slow * 0.09 * Math.sin(this.clock * 1.9 + Math.sin(this.clock * 0.7) * 2) : 0);
+    const bank = 0.85 * Math.tanh(rate * (2 + Math.abs(this.v)) * 0.053) + (this.ground ? wob * slow * slow * 0.09 * Math.sin(this.clock * 1.9 + Math.sin(this.clock * 0.7) * 2) : 0);
     this.sideV += (75 * (bank - this.side) - (13 - 3 * Math.min(1.5, wob) * quick) * this.sideV) * dt;
     this.side += this.sideV * dt;
     if (Math.abs(this.side) > 1.08) { if (this.ground && wob) return this.crash('slide'); this.side = Math.sign(this.side) * 1.08; this.sideV = 0; }
@@ -120,6 +121,8 @@ export class Sim {
     if (this.mode === 'crash') return;
     if (this.inWater()) return this.crash('water');
     this.roll += this.v * dt / R;
+    // sy is the height to draw: it follows y but soaks up steps and kinks, like a tyre and bent knees would.
+    this.sy += this.vy * dt; this.sy += clamp(this.y - this.sy, -1.7, 1.7) * (1 - Math.exp(-(this.ground ? 20 : 26) * dt));
     this.collect();
   }
 
@@ -129,16 +132,17 @@ export class Sim {
     let st = clamp((this.v - 0.8) / (T.steadySpeed - 0.8), 0, 1); st = st * st * (3 - 2 * st);
     const kp = mix(9, 28, st), kd = mix(3.6, 5.8, st), w = this.safe > 0 ? 0 : T.wobble;
     const noise = Math.sin(this.clock * 2.3) + Math.sin(this.clock * 3.7 + 1) * 0.6 + Math.sin(this.clock * 0.83 + 2) * 1.3;
-    const tip = this.started && w ? mix(9 + 2.8 * w, 9 * Math.min(w, 2.4), st) : 0;
+    // Standing still tips you over. Tilting to ride off steadies you at once.
+    const tip = this.started && w ? mix((9 + 1.6 * w) * (1 - 0.75 * Math.min(1, Math.abs(fwd) * 3)), 5 * Math.min(w, 2.4), st) : 0;
     this.spin += (kp * (fwd * T.maxLean - this.lean) - kd * this.spin + tip * this.lean + (this.started ? (1.25 - 0.95 * st) * w * noise : 0)) * dt;
     this.lean += this.spin * dt;
 
-    const y0 = this.y - R, sl = this.slopeAt(this.x, this.z, y0, c, s), cos = 1 / Math.hypot(1, sl), sin = sl * cos;
+    const y0 = this.y - R, sl = this.slope + (this.slopeAt(this.x, this.z, y0, c, s) - this.slope) * (1 - Math.exp(-dt / 0.045)), cos = 1 / Math.hypot(1, sl), sin = sl * cos;
     // Hitting a slope rocks you back, dropping into one tips you forward.
-    this.spin -= clamp(sl - this.slope, -0.3, 0.3) * 1.2 * w * st; this.slope = sl;
-    this.v += (this.drive(fwd, T.drag * (this.ground.land ? T.grassDrag : 1) * this.v + T.dragSq * this.v * Math.abs(this.v)) + (this.lean - fwd * T.maxLean) * 4 - T.slopePull * sin) * dt;
+    this.spin -= clamp(sl - this.slope, -0.3, 0.3) * 0.8 * w * st; this.slope = sl;
+    this.v += (this.drive(fwd, this.ground.land ? T.grassDrag : 1) + (this.lean - fwd * T.maxLean) * 2 - T.slopePull * sin) * dt;
     if ((this.landT += dt) > T.hopWindow + 0.02) this.hops = 0;
-    this.v = clamp(this.v, -3.5, 26);
+    this.v = clamp(this.v, -3.5, T.maxSpeed);
 
     const a = Math.abs(this.lean);
     if (a > 0.8 && !this.danger) { this.danger = true; this.emit('danger'); }
@@ -151,34 +155,64 @@ export class Sim {
     if (this.buffer > 0) return this.doJump(fwd);
 
     const nx = this.x + this.vx * dt, nz = this.z + this.vz * dt;
-    if (this.blocked(nx, nz, y0, STEP)) {
-      if (Math.abs(this.v) > 6 && this.safe <= 0) return this.crash('wall');
-      this.v *= -0.35; this.spin += Math.sign(this.v) * -1.5; this.emit('bonk'); return;
-    }
+    const wall = this.blocked(nx, nz, y0, STEP);
+    if (wall) return this.bump(wall, this.hit - y0, nx, nz);
     const p = this.under(nx, nz, y0 + STEP), top = this.hit;
     this.x = nx; this.z = nz;
-    if (!p || top < y0 - 0.25) return this.leave();
-    // Fast over a crest: fly off it.
+    if (!p || top < y0 - (this.v < 14 ? 0.4 : 0.25)) return this.leave();
+    // Fast over a crest: fly off it, but only when the ground really falls away. Small dips are ridden.
     if (this.v > 6) {
       const s2 = this.slopeAt(nx + c * 0.5, nz + s * 0.5, top + sl * 0.5, c, s), bend = (sl - s2) / 0.5 * cos * cos * cos;
-      if (bend < 1 && this.v * this.v * bend > T.gravFall * 1.25) { this.y = Math.max(top + R, this.y + this.vy * dt); return this.leave(); }
+      if (bend < 1 && this.v * this.v * bend > T.gravFall * 1.25) {
+        const t = 0.2, far = this.under(nx + this.vx * t, nz + this.vz * t, top + this.vy * t + 1) ? this.hit : -1e9;
+        if (top + this.vy * t - 0.5 * T.gravFall * t * t - far > 0.3) { this.y = Math.max(top + R, this.y + this.vy * dt); return this.leave(); }
+      }
     }
     this.ground = p; this.y = top + R;
     this.checkPads();
   }
-  // Push along the ground for this much tilt. drag is what the ground takes away.
-  drive(fwd, drag) {
-    const T = this.T, want = fwd * T.topSpeed;
-    if (fwd < 0) return this.v > 0.3 ? fwd * T.brake - drag : clamp((fwd * 2.5 - this.v) * 3, -4, 4);
-    if (this.v < want) return Math.min(T.accel, (want - this.v) * 2.5);
-    return -drag - Math.sign(this.v) * Math.min(T.settle, Math.abs(this.v - want) * 0.8);
+  drag(v) { return this.T.drag * v + this.T.dragSq * v * Math.abs(v); }
+  // Forward push for this much tilt. It starts gently, then builds, and fades out near top speed.
+  push(fwd) {
+    const T = this.T, v = Math.max(0, this.v);
+    return fwd * Math.min(T.accel * mix(T.startPush, 1, clamp(v / 7, 0, 1)), this.drag(T.topSpeed) * T.topSpeed / Math.max(1, v));
+  }
+  // Tilt decides how hard you pull, not how fast you may go: speed from hills, flips and hops is yours until drag wears it off.
+  drive(fwd, rough) {
+    const d = this.drag(this.v) * rough;
+    if (fwd < 0) return this.v > 0.3 ? fwd * this.T.brake - d : clamp((fwd * 2.5 - this.v) * 3, -4, 4);
+    return this.push(fwd) - d - (fwd ? 0 : Math.sign(this.v) * Math.min(this.T.settle, Math.abs(this.v)));
+  }
+  // Something is in the way. Low things are ridden over, sides are slid along, and only a fast head-on hit throws you.
+  bump(p, h, nx, nz) {
+    const T = this.T, c = Math.cos(this.h), s = Math.sin(this.h), dir = this.v < 0 ? -1 : 1, v = Math.abs(this.v);
+    if (h <= T.climb && (h < 0.7 || v > 2 + h * 2)) {
+      const cost = clamp((h - STEP) / (T.climb - STEP), 0, 1);
+      this.x = nx; this.z = nz; this.y += h; this.floor = this.y - R; this.ground = p; this.slope *= 0.3;
+      this.v *= 1 - 0.3 * cost; this.vx = this.v * c; this.vz = this.v * s; this.vy = 0; this.spin += (0.3 + 1.1 * cost) * T.wobble * dir;
+      if (cost > 0.12) this.emit('stumble', { cost });
+      if (h > 0.6 && v > 6) { this.leave(); this.vy = 1.5 + h * 1.5; }                  // hop up onto it
+      return;
+    }
+    const n = this.wallNormal(p, this.x, this.z), into = -(c * n[0] + s * n[1]) * dir;
+    if (into < (p.look === 'tree' ? T.glance + 0.1 : T.glance)) return this.graze(n, into, dir);   // trunks are thin, so they are kinder
+    if (v > T.crashSpeed && this.safe <= 0) return this.crash('wall');
+    this.v = -dir * Math.min(3, v * 0.3); this.spin += dir * -1.2 * T.wobble; this.emit('bonk');
+  }
+  // Slide along the side of a wall or trunk: turns you to follow it and costs a little speed.
+  graze(n, into, dir) {
+    let tx = Math.cos(this.h) * dir, tz = Math.sin(this.h) * dir; const k = tx * n[0] + tz * n[1]; if (k < 0) { tx -= k * n[0]; tz -= k * n[1]; }
+    tx += n[0] * 0.04; tz += n[1] * 0.04; this.h = Math.atan2(tz * dir, tx * dir); this.v *= 1 - 0.3 * Math.max(0, into);
+    this.x += n[0] * 0.03; this.z += n[1] * 0.03;
+    const l = Math.hypot(tx, tz) || 1, v = Math.abs(this.v); this.vx = tx / l * v; this.vz = tz / l * v;
+    if (this.grazeT <= 0 && into > 0.1) { this.emit('graze', { into }); this.sideV += (this.side < 0 ? -1 : 1) * into; } this.grazeT = 0.25;
   }
   leave() { this.ground = null; this.jumping = false; this.flipTo = null; this.lifted = false; this.emit('leave'); }
   doJump(fwd = 0) {
     // Jumping again right as you land cleanly keeps the bounce and adds a little speed.
     const T = this.T;
     if (T.hopBoost > 0 && this.landT <= T.hopWindow && fwd >= 0 && this.v > 4) {
-      const v = Math.max(this.v, Math.min(this.v + T.hopBoost, T.hopMax)), k = v / this.v; this.v = v; this.vx *= k; this.vz *= k; this.hops++; this.emit('hop', { n: this.hops });
+      const v = Math.max(this.v, this.v + T.hopBoost * clamp((T.hopMax - this.v) / 8, 0, 1)), k = v / this.v; this.v = v; this.vx *= k; this.vz *= k; this.hops++; this.emit('hop', { n: this.hops });
     } else this.hops = 0;
     this.landT = 9;
     this.ground = null; this.buffer = 0; this.coyote = 0; this.jumping = true; this.tuck = false; this.flipTo = null; this.lifted = false; this.held = 0.0001;
@@ -203,17 +237,23 @@ export class Sim {
     if (this.cling) {
       const c = this.cling; c.t += dt; this.vy = Math.max(this.vy - 9 * dt, -4);
       if (this.buffer > 0 || this.wallTap > 0) { this.vx = c.vx; this.vz = c.vz; return this.wallKick(c.n); }
-      if (c.t > T.wallWindow) return this.crash('wall');
-      const b = this.y - R + this.vy * dt, p = this.under(this.x, this.z, this.y - R + 0.08); if (p && b <= this.hit) return this.crash('wall');
+      const b = this.y - R + this.vy * dt, p = this.under(this.x, this.z, this.y - R + 0.08);
+      if (c.t > T.wallWindow || p && b <= this.hit) {                    // no kick: bounce back off it, unless you slammed into it
+        if (c.hit > T.crashSpeed + 3 && this.safe <= 0) return this.crash('wall');
+        this.cling = null; this.vx = c.n[0] * 2.5; this.vz = c.n[1] * 2.5; this.v = this.vx * Math.cos(this.h) + this.vz * Math.sin(this.h); this.emit('bonk'); return;
+      }
       this.y = b + R; return;
     }
+    // Brushed along a wall a moment ago: a tap still kicks off it.
+    if (this.brush && ((this.brush.t += dt) > T.wallWindow || T.wallJump <= 0)) this.brush = null;
+    if (this.brush && (this.buffer > 0 || this.wallTap > 0)) { this.vx = this.brush.vx; this.vz = this.brush.vz; return this.wallKick(this.brush.n); }
     let g = T.gravFall;
     if (this.vy > 0) g = this.jumping ? (hold && this.airTime < T.holdTime ? T.gravHold : hold ? T.gravFall : T.gravRise) : T.gravLaunch;
     else if (hold) g *= 0.88;
     this.vy = Math.max(this.vy - g * dt, -32);
     // Steering bends the flight path a little; leaning stretches or shortens it.
     const cr = Math.cos(rate * dt), sr = Math.sin(rate * dt), vx = this.vx * cr - this.vz * sr, vz = this.vx * sr + this.vz * cr;
-    const c = Math.cos(this.h), s = Math.sin(this.h), f = vx * c + vz * s, push = fwd > 0 ? Math.min(Math.max(0, fwd * T.topSpeed - f), fwd * T.airPush * dt) : f < -2 ? 0 : fwd * T.airPush * dt;
+    const c = Math.cos(this.h), s = Math.sin(this.h), f = vx * c + vz * s, push = fwd > 0 ? (f < T.topSpeed ? Math.min(fwd * T.airPush, this.push(fwd) * 1.25) * dt : 0) : f < -2 ? 0 : fwd * T.airPush * dt;
     this.vx = vx + c * push; this.vz = vz + s * push; this.v = f + push;
 
     // Tap in the air = flip, the way you are leaning. Keep holding, or tap again, for another turn.
@@ -247,11 +287,11 @@ export class Sim {
     const wall = this.blocked(nx, nz, b, 0.02);
     if (wall && this.hit > pb + 0.06) {
       // Clip the lip of a ledge: a near miss gets helped up, a real miss bonks.
-      if (this.hit - b < 0.7) { this.x = nx; this.z = nz; this.y = this.hit + R; return this.land(wall); }
-      if (!(T.wallJump > 0)) return this.crash('wall');
-      const n = this.wallNormal(wall, this.x, this.z);
+      if (this.hit - b < 1) { this.x = nx; this.z = nz; this.y = this.hit + R; return this.land(wall); }
+      const n = this.wallNormal(wall, this.x, this.z), hit = -(this.vx * n[0] + this.vz * n[1]), into = hit / (Math.hypot(this.vx, this.vz) || 1);
       if (this.wallTap > 0) return this.wallKick(n);
-      this.cling = { t: 0, n, vx: this.vx, vz: this.vz }; this.vx = this.vz = this.v = 0; this.flipTo = null; this.emit('touch'); return;
+      if (into < T.glance) { this.brush = { t: 0, n, vx: this.vx, vz: this.vz }; this.y = b + R; return this.graze(n, into, this.v < 0 ? -1 : 1); }
+      this.cling = { t: 0, n, hit, vx: this.vx, vz: this.vz }; this.vx = this.vz = this.v = 0; this.flipTo = null; this.emit('touch'); return;
     }
     this.x = nx; this.z = nz; this.y = b + R;
     const p = this.under(nx, nz, pb + 0.08);
@@ -267,16 +307,17 @@ export class Sim {
     const T = this.T, sl = this.slopeAt(this.x, this.z, this.y - R, Math.cos(this.h), Math.sin(this.h)), c = 1 / Math.hypot(1, sl), sn = sl * c;
     const run = this.v * c + this.vy * sn, impact = Math.max(0, this.v * sn - this.vy * c);
     const turns = Math.round(this.lean / TAU), err = this.lean - turns * TAU, flips = Math.abs(turns), air = this.airTime;
-    this.lean = err;
+    this.lean = err; this.brush = null;
     if (Math.abs(err) > T.landOK && this.safe <= 0) return this.crash('bail');
     const perfect = Math.abs(err) < T.landPerfect;
+    this.lean = clamp(err, -0.85, 0.85);
     this.ground = p; this.jumping = false; this.tuck = false; this.flipTo = null; this.slope = sl;
     this.v = Math.max(run, Math.min(this.v, 3));
     this.landT = perfect && air > 0.3 ? 0 : 9;
-    if (perfect) this.spin *= 0.2; else { this.spin = clamp(err * 3, -2.5, 2.5); this.v *= 0.85; }
+    if (perfect) this.spin *= 0.2; else { this.spin = clamp(err * 3, -2.5, 2.5); this.v *= 0.93; }
     // A heavy landing jolts you, so brace by leaning against it.
-    if (this.safe <= 0) this.spin += clamp((impact - 9) * 0.09, 0, 1.3) * T.wobble * (this.v < 0 ? -1 : 1);
-    if (flips) { this.flips += flips; this.v = Math.min(this.v + T.flipBoost * Math.min(flips, 3), 24); }
+    if (this.safe <= 0) this.spin += clamp((impact - 12) * 0.07, 0, 0.9) * T.wobble * (this.v < 0 ? -1 : 1);
+    if (flips) { this.flips += flips; this.v = Math.min(this.v + T.flipBoost * Math.min(flips, 3), Math.max(this.v, T.hopMax)); }
     this.emit('land', { impact, flips, dir: Math.sign(turns), perfect, air });
     this.checkPads();
   }

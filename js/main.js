@@ -16,7 +16,7 @@ const SLIDERS = [
   ['steerDeg', 'Steering: tilt needed', 10, 45, 1, 'deg'], ['fwdDeg', 'Forward: tilt needed', 8, 40, 1, 'deg'], ['dragPx', 'Forward: thumb travel', 30, 140, 5, 'px'],
   ['turnFast', 'Turning at speed', 0.6, 2.4, 0.05, ''], ['turnSlow', 'Turning when slow', 1.2, 4, 0.1, ''], ['wobble', 'Balance difficulty', 0, 3, 0.1, ''],
   ['steadySpeed', 'Speed where you steady up', 2, 12, 0.5, 'm/s'],
-  ['topSpeed', 'Top speed on the flat', 8, 28, 0.5, 'm/s'], ['accel', 'Acceleration', 3, 20, 0.5, ''], ['brake', 'Braking', 4, 25, 0.5, ''], ['drag', 'Coasting: drag', 0, 0.6, 0.01, ''], ['hopBoost', 'Timed hop: speed gained (0 = off)', 0, 4, 0.1, ''], ['slopePull', 'Hill pull', 5, 35, 1, ''],
+  ['topSpeed', 'Top speed on the flat', 10, 40, 0.5, 'm/s'], ['accel', 'Acceleration', 3, 20, 0.5, ''], ['brake', 'Braking', 4, 25, 0.5, ''], ['drag', 'Coasting: drag', 0, 0.6, 0.01, ''], ['hopBoost', 'Timed hop: speed gained (0 = off)', 0, 4, 0.1, ''], ['slopePull', 'Hill pull', 5, 35, 1, ''],
   ['jump', 'Jump power', 6, 14, 0.25, ''], ['spin', 'Flip speed', 8, 22, 0.5, ''], ['flipLift', 'Flip lift', 0, 10, 0.5, ''],
   ['wallJump', 'Wall bounce: height (0 = off)', 0, 14, 0.5, ''], ['wallKeep', 'Wall bounce: speed kept', 0.4, 1.3, 0.05, ''],
   ['airPush', 'Air control: forward and back', 0, 20, 0.5, ''], ['airTurn', 'Air control: turning', 0, 2, 0.05, ''],
@@ -26,10 +26,12 @@ const DEFAULTS = { ...TUNE, scheme: 'tilt', dragPx: 70, sound: true };
 const T = { ...DEFAULTS }, saved = {};
 // Round one had different riding physics, so only its camera and tilt settings carry over.
 const oldSettings = () => { const o = JSON.parse(localStorage.getItem('uni.settings') || '{}'), r = {}; for (const k of ['steerDeg', 'fwdDeg', 'dragPx', 'camBack', 'camUp', 'camSide', 'sound']) if (k in o) r[k] = o[k]; return r; };
+// Settings from an earlier speed model: its speed numbers don't fit this one, so they go back to the new defaults.
+const read3 = () => { const o = JSON.parse(localStorage.getItem('uni.settings3') || 'null'); if (o) for (const k of ['topSpeed', 'accel', 'brake', 'drag', 'hopBoost']) delete o[k]; return o; };
 // Round two's coasting number belonged to the old speed model, so it goes back to the new default.
 const read2 = () => { const o = JSON.parse(localStorage.getItem('uni.settings2') || 'null'); if (o) delete o.drag; return o; };
-try { Object.assign(saved, JSON.parse(localStorage.getItem('uni.settings3') || 'null') || read2() || oldSettings()); for (const k in saved) if (k in T) T[k] = saved[k]; } catch {}
-const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni.settings3', JSON.stringify(saved)); } catch {} };
+try { Object.assign(saved, JSON.parse(localStorage.getItem('uni.settings4') || 'null') || read3() || read2() || oldSettings()); for (const k in saved) if (k in T) T[k] = saved[k]; } catch {}
+const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni.settings4', JSON.stringify(saved)); } catch {} };
 
 // ---- Scene
 const renderer = new THREE.WebGLRenderer({ canvas: handOver($('c')), antialias: true, powerPreference: 'high-performance', stencil: false });
@@ -92,9 +94,9 @@ function updateScarf(dt, t) {
 }
 
 // ---- State shared by the loop and the menus
-let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, kick = 0, push = 0, squash = 0, squashV = 0, hintT = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null;
+let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, kick = 0, push = 0, squash = 0, squashV = 0, hintT = 0, yaw = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null;
 const DT = 1 / 240, inp = { fwd: 0, steer: 0, hold: false, press: false }, prev = {}, cur = {}, view = { h: 0, x: 0, y: 0, z: 0, up: 0, look: 0, fov: 0, init: false };
-const snap = o => { o.x = sim.x; o.y = sim.y; o.z = sim.z; o.h = sim.h; o.lean = sim.lean; o.side = sim.side; o.roll = sim.roll; }; snap(prev); snap(cur);
+const snap = o => { o.x = sim.x; o.y = sim.sy; o.z = sim.z; o.h = sim.h; o.lean = sim.lean; o.side = sim.side; o.roll = sim.roll; }; snap(prev); snap(cur);
 const buzz = ms => { if (touch) try { navigator.vibrate?.(ms); } catch {} };
 const pop = t => { const e = $('pop'); e.textContent = t; e.classList.remove('go'); void e.offsetWidth; e.classList.add('go'); };
 const hint = (t, s = 3.2) => { $('hint').textContent = t; $('hint').style.opacity = 1; hintT = s; };
@@ -104,7 +106,7 @@ function handle(e) {
   switch (e.type) {
     case 'jump': audio.jump(); squashV = 5; burst(e.x, e.y - R, e.z, 6, [PAL.dirtA, '#fff'], 2, 1.5, 0.1, 0.4); break;
     case 'land': {
-      audio.land(e.impact); squashV = -Math.min(9, 1.5 + e.impact * 0.45); shake = Math.max(shake, Math.min(0.35, e.impact * 0.012)); if (e.impact > 9) buzz(18);
+      audio.land(e.impact); squashV = -Math.min(9, 1.5 + e.impact * 0.45); shake = Math.max(shake, clamp((e.impact - 6) * 0.012, 0, 0.25)); if (e.impact > 9) buzz(18);
       burst(e.x, e.y - R, e.z, Math.min(14, 3 + e.impact * 0.6 | 0), [PAL.dirtA, '#f3e2c0'], 3, 2, 0.13, 0.5);
       if (e.flips) { const n = ['', '', 'Double ', 'Triple ', 'Quad '][Math.min(4, e.flips)]; pop(n + (e.dir > 0 ? 'Front flip!' : 'Backflip!')); audio.flip(e.flips); buzz(40); kick = 2.5; burst(e.x, e.y + 1, e.z, 24, [PAL.star, PAL.flag, '#fff', '#59c3ff'], 6, 6, 0.14, 0.8); }
       else if (e.air > 1.5 && e.perfect) pop('Big air!'); break; }
@@ -117,6 +119,8 @@ function handle(e) {
     case 'spring': audio.spring(); squashV = 9; padAnim[level.pads.indexOf(e.p)] = 1; buzz(30); burst(e.x, e.y, e.z, 12, [PAL.cap, '#fff'], 5, 4, 0.14, 0.5); break;
     case 'save': pop('Saved it!'); break;
     case 'bonk': audio.land(6); shake = 0.12; break;
+    case 'stumble': audio.land(3 + e.cost * 6); squashV = -3 - e.cost * 5; shake = Math.max(shake, 0.03 + e.cost * 0.08); buzz(12); burst(e.x, e.y - R, e.z, 5 + e.cost * 8 | 0, [PAL.rockTop, PAL.dirtA], 3, 2, 0.12, 0.45); break;
+    case 'graze': audio.land(2 + e.into * 6); shake = Math.max(shake, e.into * 0.08); buzz(10); burst(e.x, e.y + 0.3, e.z, 6, [PAL.dirtA, '#fff'], 3, 2, 0.1, 0.4); break;
     case 'check': audio.check(); world.flags[e.i].scale.setScalar(1.35); burst(world.flags[e.i].position.x, e.y + 2.5, world.flags[e.i].position.z, 14, [PAL.flag, '#fff', PAL.star], 4, 4, 0.13, 0.7); break;
     case 'crash': audio.crash(e.kind); buzz([30, 40, 60]); shake = e.kind === 'water' ? 0.1 : 0.4; { const w = OUCH[e.kind]; pop(w[Math.random() * w.length | 0]); }
       crashInfo = { ...e, t: 0, water: e.kind === 'water', by: 0, bv: Math.max(3.5, -e.vy * 0.3), uv: 2, bx: 0, ux: 0, v: Math.min(9, Math.hypot(e.vx, e.vz)) * (e.kind === 'wall' ? -0.35 : 0.7), uy: 0, spin: e.lean >= 0 ? 1 : -1 };
@@ -144,7 +148,7 @@ function update(dt) {
   squashV += (-squash * 420 - squashV * 20) * Math.min(dt, 0.02); squash += squashV * Math.min(dt, 0.02);
   const inAir = !sim.ground && sim.mode !== 'crash', danger = clamp((Math.abs(wrap(lean)) - 0.3) / 0.6, 0, 1);
   air += ((inAir ? 1 : 0) - air) * ease(inAir ? 14 : 22, dt);
-  rider.root.position.set(x, y, z); rider.root.rotation.y = -h;
+  rider.root.position.set(x, y, z); yaw = view.init ? yaw + wrap(h - yaw) * ease(28, dt) : h; rider.root.rotation.y = -yaw;
   if (crashInfo) {                                  // rider and unicycle part ways
     const c = crashInfo, f = state === 'play' ? dt : 0; c.t += f; const fl = c.water ? -9 : -0.75;
     c.bv -= 24 * f; c.by += c.bv * f; c.bx += c.v * f; if (c.by < fl && !c.water) { c.by = fl; c.bv *= -0.45; c.v *= 0.6; c.spin *= 0.5; }
@@ -162,7 +166,7 @@ function update(dt) {
   updateScarf(dt, clock); scarf.visible = rider.root.visible;
 
   // Shadow and landing ring
-  sim.under(x, z, y + 0.3); const gy = sim.hit, hgt = y - R - gy; let wy = gy;
+  sim.under(x, z, sim.y + 0.3); const gy = sim.hit, hgt = y - R - gy; let wy = gy;
   if (inAir) for (const r of level.rivers) { const dx = x - r.x, dz = z - r.z; if (r.y > wy && Math.abs(dx * r.cos + dz * r.sin) < r.half + 2 && Math.abs(dz * r.cos - dx * r.sin) < r.span) wy = r.y; }
   shadow.position.set(x, wy + 0.03, z); shadow.scale.setScalar(1 + clamp(hgt * 0.03, 0, 0.5)); shadow.rotation.set(0, -h, sim.ground ? Math.atan(sim.slope) : 0); shadow.visible = !crashInfo;
   ring.position.set(x, wy + 0.05, z); ring.visible = inAir && hgt > 1.1; ring.scale.setScalar(1 + clamp(hgt * 0.05, 0, 0.7));
@@ -180,10 +184,10 @@ function update(dt) {
   for (let i = 0; i < NP; i++) { const b = bit[i]; if (b.t >= b.l) { if (b.off) continue; b.off = true; m4.makeScale(0, 0, 0); } else { b.off = false; b.t += dt; b.vy -= 13 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; const s = b.s * Math.max(0, 1 - b.t / b.l); m4.compose(vA.set(b.x, b.y, b.z), qA.setFromEuler(eA.set(b.t * 9, i, b.t * 7)), vS.setScalar(s)); } bits.setMatrixAt(i, m4); bits.instanceMatrix.needsUpdate = true; }
 
   // Camera: over the shoulder, quick to turn, gentle up and down.
-  const V = view, menu = state === 'menu'; if (!V.init) { V.init = true; V.h = h; V.x = x; V.y = y; V.z = z; }
-  V.h += wrap(h - V.h) * ease(kick > 0.4 ? 9 : inAir ? 4 : 7, dt); V.x += (x - V.x) * ease(26, dt); V.z += (z - V.z) * ease(26, dt); V.y += (y - V.y) * ease(inAir && y > V.y ? 5 : 11, dt);
-  const fast = clamp(sim.v / 18, 0, 1), rise = clamp(hgt / 6, 0, 1); V.up += ((inAir ? rise * 1.6 : 0) - V.up) * ease(4, dt); V.look += ((sim.ground ? clamp(sim.slope, -0.6, 0.6) : -rise * 0.32) - V.look) * ease(4, dt); kick *= Math.exp(-3.5 * dt); V.fov += (fast * 13 + (sim.tuck ? 7 : 0) + kick * 3 - V.fov) * ease(6, dt);
-  const ang = menu ? V.h + 2.45 + Math.sin(clock * 0.25) * 0.25 : V.h, cx = Math.cos(ang), cz = Math.sin(ang), back = menu ? 4.6 : T.camBack + fast * 1.2 + push * 0.4, up = menu ? 1.5 : T.camUp + V.up - push * 0.25, sd = menu ? (innerWidth > innerHeight ? -1.7 : 0) : T.camSide; shake *= Math.exp(-7 * dt);
+  const V = view, menu = state === 'menu'; if (!V.init) { V.init = true; V.vy = 0; V.h = h; V.x = x; V.y = y; V.z = z; }
+  V.h += wrap(h - V.h) * ease(kick > 0.4 ? 9 : inAir ? 4 : 7, dt); V.x += (x - V.x) * ease(26, dt); V.z += (z - V.z) * ease(26, dt); V.vy += ((crashInfo ? 0 : inAir ? sim.vy * 0.55 : sim.vy) - V.vy) * ease(8, dt); V.y += state === 'play' ? V.vy * dt : 0; V.y += clamp(y - V.y, -4, 4) * ease(inAir ? 5 : 7, dt);
+  const fast = clamp(sim.v / 28, 0, 1.25), rise = clamp(hgt / 6, 0, 1); V.up += ((inAir ? rise * 1.6 : 0) - V.up) * ease(4, dt); V.look += ((sim.ground ? clamp(sim.slope, -0.6, 0.6) : -rise * 0.32) - V.look) * ease(3, dt); kick *= Math.exp(-3.5 * dt); V.fov += (fast * 18 + (sim.tuck ? 7 : 0) + kick * 3 - V.fov) * ease(6, dt);
+  const ang = menu ? V.h + 2.45 + Math.sin(clock * 0.25) * 0.25 : V.h, cx = Math.cos(ang), cz = Math.sin(ang), back = menu ? 4.6 : T.camBack + fast * 1.8 + push * 0.4, up = menu ? 1.5 : T.camUp + V.up - push * 0.25, sd = menu ? (innerWidth > innerHeight ? -1.7 : 0) : T.camSide; shake *= Math.exp(-7 * dt);
   let px = V.x - cx * back - cz * sd, pz = V.z - cz * back + cx * sd; let py = V.y + up; py = Math.max(py, landAt(level.land, px, pz) + 1);
   // Never let a wall come between the camera and the rider.
   let room = 1; if (!menu) for (let k = 2; k <= 10 && room === 1; k++) { const f = k / 10, ax = V.x + (px - V.x) * f, ay = V.y + 1 + (py - V.y - 1) * f, az = V.z + (pz - V.z) * f;
@@ -191,7 +195,7 @@ function update(dt) {
   V.room = V.room === undefined || room < V.room ? room : V.room + (room - V.room) * ease(3, dt);
   if (V.room < 0.999) { px = V.x + (px - V.x) * V.room; pz = V.z + (pz - V.z) * V.room; py = V.y + 1.4 + (py - V.y - 1.4) * V.room; }
   cam.position.set(px + (Math.random() - 0.5) * shake, py + (Math.random() - 0.5) * shake, pz);
-  look.set(V.x + cx * 5 - cz * sd * 0.6, V.y + (menu ? 0.4 : 1.1 + V.look * 5), V.z + cz * 5 + cx * sd * 0.6); cam.up.set(0, 1, 0); cam.lookAt(look); if (!menu) cam.rotateZ(-side * 0.1);
+  look.set(V.x + cx * 5 - cz * sd * 0.6, V.y + (menu ? 0.4 : 1.1 + V.look * 4), V.z + cz * 5 + cx * sd * 0.6); cam.up.set(0, 1, 0); cam.lookAt(look); if (!menu) cam.rotateZ(-side * 0.1);
   const fov = cam.baseFov + (menu ? -14 : V.fov); if (Math.abs(fov - cam.fov) > 0.02) { cam.fov = fov; cam.updateProjectionMatrix(); }
   world.tick(clock); world.back.position.set(cam.position.x, cam.position.y - 12, cam.position.z);
 
@@ -211,7 +215,7 @@ const G = { dot: $('dot').style, fill: $('fill').style, want: $('want').style, o
 function gauge() {
   if (input.live) G.dot.transform = `translate(${(inp.gx * 36).toFixed(1)}px,${(-inp.gy * 36).toFixed(1)}px)`;
   const top = T.topSpeed * 1.35, on = inp.fwd > 0 ? 'go' : inp.fwd < 0 ? 'brake' : 'idle', n = Math.round(Math.max(0, sim.v));
-  G.fill.transform = `scaleY(${clamp(sim.v / top, 0, 1).toFixed(3)})`; G.want.transform = `translateY(${(-88 * Math.max(0, inp.fwd) * T.topSpeed / top).toFixed(1)}px)`;
+  G.fill.transform = `scaleY(${clamp(sim.v / top, 0, 1).toFixed(3)})`; G.want.transform = `translateY(${(-88 * Math.max(0, inp.fwd) ** 0.45 * T.topSpeed / top).toFixed(1)}px)`;
   if (on !== G.on) $('gauge').dataset.on = G.on = on; if (n !== G.mph) $('speed').textContent = G.mph = n;
 }
 
@@ -287,7 +291,7 @@ $('center').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPro
 $('recenter').onclick = () => { input.center(); $('recenter').textContent = 'Tilt center set'; setTimeout(() => $('recenter').textContent = 'Reset tilt center', 1200); };
 $('respawn').onclick = () => { sim.mode = 'ride'; sim.place(level.checks[sim.check], 3.5); crashInfo = null; view.init = false; snap(prev); snap(cur); play(); };
 $('sound').onclick = () => { save('sound', !T.sound); audio.mute(!T.sound); $('sound').textContent = 'Sound: ' + (T.sound ? 'on' : 'off'); };
-$('defaults').onclick = () => { for (const k in saved) delete saved[k]; Object.assign(T, DEFAULTS); try { localStorage.removeItem('uni.settings'); localStorage.removeItem('uni.settings2'); localStorage.removeItem('uni.settings3'); } catch {} drawTune(); };
+$('defaults').onclick = () => { for (const k in saved) delete saved[k]; Object.assign(T, DEFAULTS); try { localStorage.removeItem('uni.settings'); localStorage.removeItem('uni.settings2'); localStorage.removeItem('uni.settings3'); localStorage.removeItem('uni.settings4'); } catch {} drawTune(); };
 $('copy').onclick = async () => { const t = JSON.stringify(Object.fromEntries(Object.entries(T).filter(([k]) => T[k] !== DEFAULTS[k]))); try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copied'; } catch { $('perf').textContent = t; } setTimeout(() => $('copy').textContent = 'Copy settings', 1200); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 addEventListener('keydown', e => { if (e.code === 'Escape') state === 'play' ? pause() : state === 'tune' && play(); });

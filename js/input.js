@@ -5,7 +5,7 @@ const D = Math.PI / 180;
 
 export const SCHEMES = {
   drag: { name: 'Tilt + drag', fwd: 'thumb', steer: 'tilt', help: ['Tilt left and right to steer', 'Left thumb: drag up to go, down to brake', 'Right thumb: tap to jump, again in the air to flip'] },
-  tilt: { name: 'All tilt', fwd: 'tilt', steer: 'tilt', help: ['Tilt left and right to steer', 'Tilt away: further is faster. Toward you: brake', 'Tap to jump, hold to go higher', 'Tap again in the air to flip'] },
+  tilt: { name: 'All tilt', fwd: 'tilt', steer: 'tilt', help: ['Tilt left and right to steer', 'Tilt away to speed up. Toward you: brake', 'Tap to jump, hold to go higher', 'Tap again in the air to flip'] },
   // Used by itself when there is no motion sensor.
   thumb: { name: 'Thumb only', fwd: 'thumb', steer: 'thumb', help: ['Left thumb: drag up to go, sideways to steer', 'Right thumb: tap to jump, hold to go higher', 'Keyboard: arrows or WASD, space to jump'] },
 };

@@ -1,4 +1,4 @@
-import { buildLevel } from '../js/level.js'; import { Sim } from '../js/sim.js'; import { TUNE } from '../js/tuning.js';
+import { buildLevel, indexPieces } from '../js/level.js'; import { Sim } from '../js/sim.js'; import { TUNE } from '../js/tuning.js';
 const L=buildLevel(),DT=1/240; const big={...L,pieces:[],coins:[],stars:[],pads:[],rivers:[],buckets:new Map(),checks:[{x:0,y:0,z:0,h:0}],finish:{x:1e9,y:0,z:0,h:0},land:{x0:-500,z0:-500,nx:2,nz:2,cell:500,H:new Float32Array(9),D:new Float32Array(9)}};
 const mk=(v=0,t=TUNE)=>{const s=new Sim(big,t);s.started=true;s.v=v;s.safe=0;return s};
 const st=(s,i)=>{s.step({fwd:0,steer:0,hold:false,press:false,...i},DT);const e=s.events.map(e=>e.type+(e.kind?':'+e.kind:''));s.events.length=0;return e};
@@ -12,7 +12,13 @@ for(const [n,hold,tapAt,h2] of [['tap',.05],['held',.3],['held+flip at apex',.3,
 for(const f of [.4,.7,1]){let bad=0,ml=0;for(let k=0;k<60;k++){const s=mk();s.clock=k*.37;let t=0;while(s.mode==='ride'&&t<10){st(s,{fwd:f});t+=DT;ml=Math.max(ml,s.lean)}bad+=s.mode!=='ride'}console.log('start at tilt',f,'falls',bad+'/60',ml.toFixed(2))}
 {let a=[];for(let k=0;k<60;k++){const s=mk();s.clock=k*.37;let t=0;while(s.mode==='ride'&&t<40){st(s);t+=DT}a.push(t)}a.sort((x,y)=>x-y);console.log('still: median',a[30].toFixed(1),'10%',a[6].toFixed(1),'90%',a[54].toFixed(1))}
 
-for(const f of [.25,.5,.75,1]){const s=mk(3);let t=0,a=null;while(t<12&&s.mode==='ride'){st(s,{fwd:f});t+=DT;if(a===null&&s.v>.9*f*TUNE.topSpeed)a=t}console.log('tilt',f,'settles at',s.v.toFixed(1),'90% after',a?.toFixed(1),s.mode)}
-{const s=mk(18);let t=0;while(s.v>9.5&&t<20){st(s,{fwd:.5});t+=DT}console.log('ease 18->9:',t.toFixed(1),'s')}
+for(const f of [.25,.5,.75,1]){const s=mk(3);let t=0,a=null;while(t<20&&s.mode==='ride'){st(s,{fwd:f});t+=DT;if(a===null&&s.v>.9*f*TUNE.topSpeed)a=t}console.log('tilt',f,'settles at',s.v.toFixed(1),'90% after',a?.toFixed(1),s.mode)}
+{const s=mk(26);let t=0;while(s.v>18&&t<20){st(s,{fwd:0});t+=DT}console.log('coast 26->18:',t.toFixed(1),'s',s.x.toFixed(0)+'m')}
 for(const b of [-.3,-.6,-1]){const s=mk(12);let t=0;while(s.v>.5&&t<20&&s.mode==='ride'){st(s,{fwd:b});t+=DT}console.log('brake',b,'from 12:',t.toFixed(1),'s',s.x.toFixed(0),'m',s.mode)}
 for(const mode of ['timed','lazy','none']){const s=mk(16);let t=0,g=0,best=0,n=0;const o=[];while(t<14&&s.mode==='ride'){let p=false;if(s.ground){g+=DT;if(mode==='timed'&&g>.05||mode==='lazy'&&g>.3)p=true}else g=0;st(s,{fwd:1,press:p,hold:false});t+=DT;best=Math.max(best,s.v)}console.log('hops',mode,'top',best.toFixed(1),'end',s.v.toFixed(1),s.mode)}
+
+for(const f of [.5,1]){const s=mk();let t=0;const o=[],g=[10,18,22,25];while(t<20&&g.length){st(s,{fwd:f});t+=DT;if(s.v>=g[0])o.push(g.shift()+' m/s: '+t.toFixed(1)+'s '+s.x.toFixed(0)+'m')}console.log('from standstill, tilt',f,o.join(', '))}
+for(const v of [10,18,26,34])for(const [n,h] of [['tap',.05],['held',.3]]){const s=mk(v);let t=0,top=0;st(s,{press:true,hold:true});do{st(s,{hold:t<h,fwd:0});t+=DT;top=Math.max(top,s.y-.42)}while(!s.ground&&t<4);console.log('jump at',v,n,'high',top.toFixed(1),'long',s.x.toFixed(1))}
+for(const v of [10,18,26,34]){const s=mk(v);let t=0;s.v=v;const h0=s.h;while(t<1){s.v=v;st(s,{steer:1});t+=DT}console.log('turn at',v,'radius',(v/(s.h-h0)).toFixed(0)+'m',s.mode)}
+for(const v of [10,18,26])for(const [n,h] of [['rock 0.5',.5],['rock 1.0',1],['rock 1.5',1.5],['rock 3',3]])for(const w of [0,1.2]){const L2={...big,pieces:[{kind:'disc',x:15,y:h,z:w,r:1.5,th:h+2,look:'rock'}]};indexPieces(L2);const s=new Sim(L2,TUNE);s.started=true;s.v=v;s.safe=0;let t=0;const e=[];while(t<3&&s.mode==='ride'){e.push(...st(s,{fwd:.6}));t+=DT}console.log(n,'at',v,w?'off centre':'head on',s.mode,'v after',s.v.toFixed(0),e.join(','))}
+{let b=[0,0,0];for(let k=0;k<200;k++){const v=20,L2={...big,pieces:[{kind:'disc',x:20,y:5,z:(k/200-.5)*1.2,r:.36,th:8,look:'tree'}]};indexPieces(L2);const s=new Sim(L2,TUNE);s.started=true;s.v=v;let t=0,g=0;while(t<2&&s.mode==='ride'){const e=st(s,{fwd:.6});g|=e.includes('graze');t+=DT}b[s.mode!=='ride'?0:g?1:2]++}console.log('trunk across 1.2 m at 20: crash',b[0],'slide past',b[1],'miss',b[2],'of 200')}
