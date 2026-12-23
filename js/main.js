@@ -95,7 +95,7 @@ function updateScarf(dt, t) {
 }
 
 // ---- State shared by the loop and the menus
-let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, kick = 0, push = 0, squash = 0, squashV = 0, hintT = 0, yaw = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null;
+let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, kick = 0, push = 0, squash = 0, squashV = 0, hintT = 0, yaw = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null, redoT = 0;
 const DT = 1 / 240, inp = { fwd: 0, steer: 0, hold: false, press: false }, prev = {}, cur = {}, view = { h: 0, x: 0, y: 0, z: 0, up: 0, look: 0, fov: 0, init: false };
 const snap = o => { o.x = sim.x; o.y = sim.sy; o.z = sim.z; o.h = sim.h; o.lean = sim.lean; o.side = sim.side; o.roll = sim.roll; }; snap(prev); snap(cur);
 const buzz = ms => { if (touch) try { navigator.vibrate?.(ms); } catch {} };
@@ -123,7 +123,7 @@ function handle(e) {
     case 'stumble': audio.land(3 + e.cost * 6); squashV = -3 - e.cost * 5; shake = Math.max(shake, 0.03 + e.cost * 0.08); buzz(12); burst(e.x, e.y - R, e.z, 5 + e.cost * 8 | 0, [PAL.rockTop, PAL.dirtA], 3, 2, 0.12, 0.45); break;
     case 'graze': audio.land(2 + e.into * 6); shake = Math.max(shake, e.into * 0.08); buzz(10); burst(e.x, e.y + 0.3, e.z, 6, [PAL.dirtA, '#fff'], 3, 2, 0.1, 0.4); break;
     case 'check': audio.check(); world.flags[e.i].scale.setScalar(1.35); burst(world.flags[e.i].position.x, e.y + 2.5, world.flags[e.i].position.z, 14, [PAL.flag, '#fff', PAL.star], 4, 4, 0.13, 0.7); break;
-    case 'crash': audio.crash(e.kind); buzz([30, 40, 60]); shake = e.kind === 'water' ? 0.1 : 0.4; { const w = OUCH[e.kind]; pop(w[Math.random() * w.length | 0]); }
+    case 'crash': redoT = 2.5; $('redo').classList.add('now'); audio.crash(e.kind); buzz([30, 40, 60]); shake = e.kind === 'water' ? 0.1 : 0.4; { const w = OUCH[e.kind]; pop(w[Math.random() * w.length | 0]); }
       crashInfo = { ...e, t: 0, water: e.kind === 'water', by: 0, bv: Math.max(3.5, -e.vy * 0.3), uv: 2, bx: 0, ux: 0, v: Math.min(9, Math.hypot(e.vx, e.vz)) * (e.kind === 'wall' ? -0.35 : 0.7), uy: 0, spin: e.lean >= 0 ? 1 : -1 };
       burst(e.x, e.y, e.z, 26, crashInfo.water ? [PAL.foam, PAL.water, '#fff'] : [PAL.dirtA, '#fff', '#cfe3d0'], crashInfo.water ? 4 : 5, crashInfo.water ? 9 : 4, 0.17, 0.9); break;
     case 'respawn': crashInfo = null; view.init = false; snap(prev); snap(cur); squashV = 6; break;   // neutral stays put: you are often still tilted when you land back
@@ -201,6 +201,7 @@ function update(dt) {
   world.tick(clock); world.back.position.set(cam.position.x, cam.position.y - 12, cam.position.z);
 
   // HUD. The page is only touched when something changed.
+  if (redoT > 0 && state === 'play' && (redoT -= dt) <= 0) $('redo').classList.remove('now');
   comboT -= dt; if (hintT > 0 && (hintT -= dt) <= 0) $('hint').style.opacity = 0;
   if (state === 'play') {
     audio.ride(sim.mode === 'crash' ? 0 : sim.v, !!sim.ground); const s = sim.time | 0; if (s !== lastSec) { lastSec = s; $('clock').textContent = mm(s); }
@@ -264,6 +265,16 @@ const holdWay = on => { if (touch) try { if (on) screen.orientation.lock(screen.
 function play() { holdWay(true); state = 'play'; show(null); last = 0; seen = 0; tiltUi(); audio.start(); }
 function tiltUi() { $('center').hidden = $('pad').hidden = !input.live; }
 function restart() { sim.reset(); snap(prev); snap(cur); crashInfo = null; view.init = false; coinT.fill(0); update.done = false; hinted.clear(); stars.forEach(s => s.visible = true); drawStars(); $('coins').textContent = 0; lastSec = -1; }
+// Restart without leaving the ride. Right after a fall one tap does it; while riding you hold it, so a stray thumb can't throw a run away.
+const redo = $('redo'); let redoHold = 0;
+function restartNow() { redoCancel(); redoT = 0; redo.classList.remove('now'); input.clear(); restart(); buzz(25); pop('Go!'); }
+function redoCancel() { clearTimeout(redoHold); redoHold = 0; redo.classList.remove('hold'); }
+redo.addEventListener('pointerdown', e => {
+  e.preventDefault(); e.stopPropagation(); if (state !== 'play') return; if (redoT > 0) return restartNow();
+  redoCancel(); redo.setPointerCapture(e.pointerId); redo.classList.add('hold'); redoHold = setTimeout(() => { if (state === 'play') restartNow(); else redoCancel(); }, 400);
+});
+for (const t of ['pointerup', 'pointercancel']) redo.addEventListener(t, () => { if (redoHold) { redoCancel(); hint('Hold Restart to start over', 1.6); } });
+addEventListener('keydown', e => { if (e.code === 'KeyR' && !e.repeat && !e.ctrlKey && !e.metaKey && state === 'play') restartNow(); });
 function showEnd() {
   if (sim.mode !== 'done' || state !== 'play') return; state = 'end'; const b = best(), nb = !b || sim.time < b; if (nb) try { localStorage.setItem(bestKey(), JSON.stringify(sim.time)); } catch {}
   const rows = [['Time', mm(sim.time) + '.' + (sim.time * 10 % 10 | 0) + (nb ? ' best!' : '')], ['Coins', `${sim.coins} of ${level.coins.length}`], ['Stars', `${sim.stars} of ${level.stars.length}`], ['Flips', sim.flips], ['Falls', sim.falls]];
