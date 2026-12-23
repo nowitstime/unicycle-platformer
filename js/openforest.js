@@ -149,12 +149,21 @@ export class OpenSim extends Sim {
   under(x, z, y) { const p = super.under(x, z, y); return p && p.land ? MEADOW : p; }
   step(input, dt) {
     const down = this.mode === 'crash'; this.recover = down;
-    super.step(input, dt); this.recover = false;
+    super.step(input, dt); this.recover = false; this.fence();
     if (!down && this.mode === 'crash') { this.quick = this.clock - this.lastFall < 5; this.lastFall = this.clock; }
     if (this.mode !== 'ride') return;
     // Remember calm, level places to come back to.
     this.spotT -= dt; if (this.spotT > 0 || !this.ground || this.ground.look === 'log' || this.ground.look === 'wood') return;
     if (Math.abs(this.slope) < 0.3 && Math.abs(this.lean) < 0.6 && this.safe < 0 && !this.nearDrop()) { this.spotT = 0.5; this.spots.push({ x: this.x, y: this.y - R, z: this.z, h: this.h, t: this.clock }); if (this.spots.length > 12) this.spots.shift(); }
+  }
+  // Nobody gets over the cliffs: high up on them, anything still heading outward stops and slides back in.
+  fence() {
+    const e = edgeDist(this.x, this.z); if (e <= FENCE || this.mode === 'crash') return;
+    let nx = edgeDist(this.x + 0.1, this.z) - e, nz = edgeDist(this.x, this.z + 0.1) - e; const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l;
+    this.x -= nx * (e - FENCE); this.z -= nz * (e - FENCE);
+    const out = this.vx * nx + this.vz * nz; if (out > 0) { this.vx -= nx * out; this.vz -= nz * out; }
+    const along = this.vx * Math.cos(this.h) + this.vz * Math.sin(this.h); if (Math.abs(along) < Math.abs(this.v)) this.v = along;
+    if (this.ground) { this.under(this.x, this.z, this.y + 1); this.y = this.hit + R; }
   }
   nearDrop() { for (let a = 0; a < 8; a++) { this.under(this.x + Math.cos(a * 0.785) * 2.5, this.z + Math.sin(a * 0.785) * 2.5, this.y + 1); if (this.hit < this.y - R - 1.6) return true; } return false; }
   // The spot from a moment before the fall. Falling again straight away sends you to the last flag.
@@ -172,4 +181,4 @@ export class OpenSim extends Sim {
     if (got >= 0) { this.check = got; if (!this.seen[got]) { this.seen[got] = 1; this.emit('check', { i: got }); } }
   }
 }
-const NONE = [], FAR = { x: 1e6, y: 0, z: 1e6, h: 0 };
+const FENCE = 18, NONE = [], FAR = { x: 1e6, y: 0, z: 1e6, h: 0 };
