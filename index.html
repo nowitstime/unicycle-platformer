@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Unicycle platformer</title>
+<meta name="claude:search" content="A playable 3D unicycle platformer prototype for phones. Steer by tilting, keep your balance, jump streams, bounce on mushrooms and collect coins and stars on a low-poly forest trail. A third-person balance game with a behind-the-shoulder camera, tuning sliders and an on-screen frame counter.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="touch"></div>
+<div id="hud" hidden>
+  <div id="score"><span><i class="coin"></i><b id="coins">0</b></span><span id="stars"><i class="star"></i><i class="star"></i><i class="star"></i></span></div>
+  <div id="clock">0:00</div>
+  <button id="gear" aria-label="Pause and tune">Tune</button>
+</div>
+<div id="fps">-- fps</div>
+<div id="hint" role="status"></div><div id="pop"></div>
+<div id="stick" hidden><i></i></div>
+<div id="level"><i></i></div>
+
+<section id="menu" class="sheet">
+  <h1>Unicycle prototype</h1>
+  <ul id="help"></ul>
+  <div class="seg" id="schemeA"></div>
+  <button id="go" class="big" disabled>Loading the forest</button>
+  <p id="note"></p>
+</section>
+
+<section id="tune" class="sheet" hidden>
+  <header><h2>Tune it</h2><button id="close" class="big">Ride</button></header>
+  <div class="seg" id="schemeB"></div>
+  <div id="sliders"></div>
+  <div class="row"><button id="recenter">Reset tilt center</button><button id="respawn">Back to checkpoint</button><button id="restart">Restart course</button><button id="sound">Sound: on</button><button id="copy">Copy settings</button><button id="defaults">Default settings</button></div>
+  <p id="perf"></p>
+</section>
+
+<section id="end" class="sheet" hidden>
+  <h1>Made it!</h1>
+  <dl id="stats"></dl>
+  <button id="again" class="big">Ride again</button>
+</section>
+<script>addEventListener('error', e => { const n = document.getElementById('note'); if (!window.__game && e.target.tagName !== 'LINK') n.textContent = 'The game did not load: ' + (e.message || 'could not fetch ' + (e.target.src || e.target.href || 'a file')) + '. Send this to Claude.'; }, true);</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
