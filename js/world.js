@@ -38,6 +38,17 @@ export function buildWorld(L, scene) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, up = Math.abs(ny) / Math.hypot(nx, ny, nz);
     const m = chunk(a[0], a[2]), t = Math.sin(a[0] * 0.09) + Math.sin(a[2] * 0.11 + 2);
+    // Painted path: cut the triangle where the path's edge crosses it, so the edge is clean.
+    if (g.P && up > 0.62) {
+      const e = [a, b, c].map(v => g.P[Math.round((v[2] - g.z0) / g.cell) * (g.nx + 1) + Math.round((v[0] - g.x0) / g.cell)]), dirt = t > 0 ? PAL.dirtA : PAL.dirtB;
+      if (Math.max(...e) <= 0) return m.tri(a, b, c, dirt, 0.96 + r() * 0.06);
+      if (Math.min(...e) < 0) {
+        const V = [a, b, c], cut = (i, j) => { const q = e[i] / (e[i] - e[j]); return [0, 1, 2].map(k => V[i][k] + (V[j][k] - V[i][k]) * q); }, A = [], B = [];
+        for (let i = 0; i < 3; i++) { const j = (i + 1) % 3; (e[i] < 0 ? A : B).push(V[i]); if (e[i] < 0 !== e[j] < 0) { const q = cut(i, j); A.push(q); B.push(q); } }
+        for (const [w, color] of [[A, dirt], [B, PAL.grassA]]) for (let i = 2; i < w.length; i++) m.tri(w[0], w[i - 1], w[i], color);
+        return;
+      }
+    }
     m.tri(a, b, c, up < 0.62 ? PAL.cliff : t > 0.9 ? PAL.grassHigh : t > -0.2 ? PAL.grassA : PAL.grassB, 0.95 + r() * 0.1);
   };
   for (let j = 0; j < g.nz; j++) for (let i = 0; i < g.nx; i++) {
@@ -106,6 +117,7 @@ export function buildWorld(L, scene) {
     for (let i = 0; i < 13; i++) for (let j = 0; j < 2; j++) m.geo(box, (i + j) % 2 ? '#ffffff' : '#26343a', M(0, 5.6 + j, -6 + i, 0.4, 1, 1));
     const o = new THREE.Mesh(m.build(), mat); o.position.set(f.x, f.y, f.z); o.rotation.y = -f.h; scene.add(o); }
 
+  L.extra?.(chunk, M, PAL, peb);
   let tris = 0; for (const m of chunks.values()) { const o = new THREE.Mesh(m.build(), mat); o.matrixAutoUpdate = false; tris += m.p.length / 9; scene.add(o); }
 
   // Water: one flat sheet per river, with a pale rim.

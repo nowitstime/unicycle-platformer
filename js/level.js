@@ -192,7 +192,7 @@ function plantTrees(L) {
 
 // Buckets, so the physics only looks at pieces close by.
 const B = 8, key = (i, j) => i * 4096 + j;
-function indexPieces(L) {
+export function indexPieces(L) {
   L.buckets = new Map();
   for (const p of L.pieces) {
     let a = 1e9, b = -1e9, c = 1e9, d = -1e9; const hit = (x, z, r) => { a = Math.min(a, x - r); b = Math.max(b, x + r); c = Math.min(c, z - r); d = Math.max(d, z + r); };

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { TUNE } from './tuning.js';
 import { buildLevel, landAt, along, topAt, piecesNear } from './level.js';
 import { Sim, R } from './sim.js';
+import { buildOpenForest, OpenSim } from './openforest.js';
 import { Input, SCHEMES } from './input.js';
 import { Audio } from './audio.js';
 import { buildWorld, buildRider, Mesher, M, PAL } from './world.js';
@@ -30,7 +31,13 @@ const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni
 // ---- Scene
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance', stencil: false });
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(60, 1, 0.2, 700);
-const level = buildLevel(), world = buildWorld(level, scene), sim = new Sim(level, T), rider = buildRider(world.mat, scene);
+const LEVELS = { open: { name: 'Open forest', build: buildOpenForest, Sim: OpenSim }, trail: { name: 'Forest trail', build: buildLevel, Sim } };
+let level, world, sim, stage, levelId = 'open'; try { levelId = localStorage.getItem('uni.level') || levelId; } catch {} if (!LEVELS[levelId]) levelId = 'open';
+function buildStage() {
+  if (stage) { scene.remove(stage); stage.traverse(o => { o.geometry?.dispose(); if (o.isInstancedMesh) o.dispose(); }); }
+  stage = new THREE.Group(); scene.add(stage); level = LEVELS[levelId].build(); world = buildWorld(level, stage); scene.fog = stage.fog; sim = new LEVELS[levelId].Sim(level, T);
+}
+buildStage(); const rider = buildRider(world.mat, scene);
 const audio = new Audio(); audio.on = T.sound; const input = new Input($('touch'), T);
 
 let scale = 1, maxScale = 1;
@@ -40,11 +47,21 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
-const coinMesh = new THREE.InstancedMesh(new Mesher().geo(new THREE.CylinderGeometry(0.34, 0.34, 0.1, 12), PAL.coin, M(0, 0, 0, 1, 1, 1, Math.PI / 2)).geo(new THREE.BoxGeometry(0.1, 0.32, 0.13), '#e59a12').build(), world.mat, level.coins.length);
-coinMesh.frustumCulled = false; coinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(coinMesh);
-const coinT = new Float32Array(level.coins.length);        // time since collected, for the pop
+const coinGeo = new Mesher().geo(new THREE.CylinderGeometry(0.34, 0.34, 0.1, 12), PAL.coin, M(0, 0, 0, 1, 1, 1, Math.PI / 2)).geo(new THREE.BoxGeometry(0.1, 0.32, 0.13), '#e59a12').build();
+let coinMesh, coinT, stars, padAnim;                          // coinT: time since collected, for the pop
 const starGeo = (() => { const s = new THREE.Shape(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.42 : 0.95, a = i * Math.PI / 5; s[i ? 'lineTo' : 'moveTo'](Math.sin(a) * r, Math.cos(a) * r); } return new Mesher().geo(new THREE.ExtrudeGeometry(s, { depth: 0.22, bevelEnabled: true, bevelSize: 0.08, bevelThickness: 0.08, bevelSegments: 1 }), PAL.star, M(0, 0, -0.11)).build(); })();
-const starMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#8a5a00', emissiveIntensity: 0.6 }), stars = level.stars.map(p => { const o = new THREE.Mesh(starGeo, starMat); o.position.set(...p); scene.add(o); return o; });
+const starMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#8a5a00', emissiveIntensity: 0.6 });
+function placePickups() {
+  coinMesh = new THREE.InstancedMesh(coinGeo.clone(), world.mat, level.coins.length); coinMesh.frustumCulled = false; coinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); stage.add(coinMesh);
+  coinT = new Float32Array(level.coins.length); padAnim = level.pads.map(() => 0); update.done = false;
+  stars = level.stars.map(p => { const o = new THREE.Mesh(starGeo.clone(), starMat); o.position.set(...p); stage.add(o); return o; }); drawStars();
+}
+// Up to three stars show as icons, more as a count.
+function drawStars() {
+  const n = level.stars.length, icons = n <= 3, i = [...sim.starGot], el = k => { const s = document.createElement('i'); s.className = 'star' + (k ? ' got' : ''); return s; }, b = document.createElement('b'); b.textContent = `${sim.stars}/${n}`;
+  $('stars').replaceChildren(...(icons ? i.map(el) : [el(1), b]));
+}
+placePickups();
 
 // Little flying bits: dust, sparkles, splashes.
 const NP = 140, bits = new THREE.InstancedMesh(new THREE.TetrahedronGeometry(1), new THREE.MeshLambertMaterial({ emissive: '#ffffff', emissiveIntensity: 0.12 }), NP), bit = Array.from({ length: NP }, () => ({ t: 1, l: 1 })), hue = new THREE.Color(); let nb = 0;
@@ -70,7 +87,7 @@ function updateScarf(dt, t) {
 }
 
 // ---- State shared by the loop and the menus
-let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, kick = 0, squash = 0, squashV = 0, padAnim = level.pads.map(() => 0), hintT = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null;
+let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, kick = 0, squash = 0, squashV = 0, hintT = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null;
 const DT = 1 / 240, inp = { fwd: 0, steer: 0, hold: false, press: false }, prev = {}, cur = {}, view = { h: 0, x: 0, y: 0, z: 0, up: 0, look: 0, fov: 0, init: false };
 const snap = o => { o.x = sim.x; o.y = sim.y; o.z = sim.z; o.h = sim.h; o.lean = sim.lean; o.side = sim.side; o.roll = sim.roll; }; snap(prev); snap(cur);
 const buzz = ms => { if (touch) try { navigator.vibrate?.(ms); } catch {} };
@@ -87,7 +104,7 @@ function handle(e) {
       if (e.flips) { const n = ['', '', 'Double ', 'Triple ', 'Quad '][Math.min(4, e.flips)]; pop(n + (e.dir > 0 ? 'Front flip!' : 'Backflip!')); audio.flip(e.flips); buzz(40); kick = 2.5; burst(e.x, e.y + 1, e.z, 24, [PAL.star, PAL.flag, '#fff', '#59c3ff'], 6, 6, 0.14, 0.8); }
       else if (e.air > 1.5 && e.perfect) pop('Big air!'); break; }
     case 'coin': combo = comboT > 0 ? combo + 1 : 0; comboT = 1.3; audio.coin(combo); $('coins').textContent = sim.coins; { const p = level.coins[e.i]; coinT[e.i] = 0.001; burst(p[0], p[1], p[2], 4, [PAL.coin, '#fff6c0'], 2.5, 2.5, 0.09, 0.35); } break;
-    case 'star': audio.star(); buzz(60); pop(sim.stars === level.stars.length ? 'Every star!' : 'Star!'); stars[e.i].visible = false; $('stars').children[e.i].classList.add('got'); { const p = level.stars[e.i]; burst(p[0], p[1], p[2], 34, [PAL.star, '#fff', '#ffb52e'], 7, 7, 0.17, 1); } break;
+    case 'star': audio.star(); buzz(60); pop(sim.stars === level.stars.length ? 'Every star!' : level.starNames ? level.starNames[e.i] + '!' : 'Star!'); stars[e.i].visible = false; drawStars(); { const p = level.stars[e.i]; burst(p[0], p[1], p[2], 34, [PAL.star, '#fff', '#ffb52e'], 7, 7, 0.17, 1); } break;
     case 'touch': audio.land(4); squashV = -5; break;
     case 'wall': audio.wall(); squashV = 8; kick = 2; shake = 0.08; buzz(25); pop('Wall kick!'); burst(e.x, e.y + 0.3, e.z, 16, ['#fff', PAL.rockTop, PAL.dirtA], 5, 3, 0.14, 0.5); break;
     case 'flip': audio.whoosh(e.dir); kick = 1; buzz(12); burst(e.x, e.y + 0.6, e.z, 10, ['#fff', '#bfe9ff'], 4, 1.5, 0.1, 0.4); break;
@@ -200,15 +217,21 @@ function frame(now) {
 
 // ---- Menus
 const show = id => { for (const s of ['menu', 'tune', 'end']) $(s).hidden = s !== id; $('hud').hidden = id === 'menu'; document.body.className = id ? 'menu' : ''; input.off = !!id; input.clear(); };
-const best = () => { try { return JSON.parse(localStorage.getItem('uni.best')); } catch { return null; } };
+const bestKey = () => levelId === 'trail' ? 'uni.best' : 'uni.best.' + levelId;
+const best = () => { try { return JSON.parse(localStorage.getItem(bestKey())); } catch { return null; } };
 function play() { state = 'play'; show(null); last = 0; seen = 0; $('level').style.display = input.live ? 'block' : 'none'; audio.start(); }
-function restart() { sim.reset(); input.center(); snap(prev); snap(cur); crashInfo = null; view.init = false; coinT.fill(0); update.done = false; hinted.clear(); stars.forEach(s => s.visible = true); for (const s of $('stars').children) s.classList.remove('got'); $('coins').textContent = 0; lastSec = -1; }
+function restart() { sim.reset(); input.center(); snap(prev); snap(cur); crashInfo = null; view.init = false; coinT.fill(0); update.done = false; hinted.clear(); stars.forEach(s => s.visible = true); drawStars(); $('coins').textContent = 0; lastSec = -1; }
 function showEnd() {
-  if (sim.mode !== 'done' || state !== 'play') return; state = 'end'; const b = best(), nb = !b || sim.time < b; if (nb) try { localStorage.setItem('uni.best', JSON.stringify(sim.time)); } catch {}
+  if (sim.mode !== 'done' || state !== 'play') return; state = 'end'; const b = best(), nb = !b || sim.time < b; if (nb) try { localStorage.setItem(bestKey(), JSON.stringify(sim.time)); } catch {}
   const rows = [['Time', mm(sim.time) + '.' + (sim.time * 10 % 10 | 0) + (nb ? ' best!' : '')], ['Coins', `${sim.coins} of ${level.coins.length}`], ['Stars', `${sim.stars} of ${level.stars.length}`], ['Flips', sim.flips], ['Falls', sim.falls]];
-  $('stats').replaceChildren(...rows.flatMap(([a, c]) => { const t = document.createElement('dt'), d = document.createElement('dd'); t.textContent = a; d.textContent = c; return [t, d]; })); show('end'); audio.ride(0, false);
+  $('stats').replaceChildren(...rows.flatMap(([a, c]) => { const t = document.createElement('dt'), d = document.createElement('dd'); t.textContent = a; d.textContent = c; return [t, d]; })); $('keep').hidden = !level.open; missing('left'); show('end'); audio.ride(0, false);
 }
-function pause() { if (state !== 'play' || sim.mode === 'done') return; state = 'tune'; audio.ride(0, false); drawTune(); show('tune'); }
+// Names of the stars still out there, as clues.
+function missing(id) { const m = (level.starNames || []).filter((_, i) => !sim.starGot[i]); $(id).textContent = !level.starNames ? '' : m.length ? 'Still hidden: ' + m.join(', ') : 'You found every star!'; }
+function drawLevels() { $('levels').replaceChildren(...Object.keys(LEVELS).map(k => { const b = document.createElement('button'); b.textContent = LEVELS[k].name; b.className = levelId === k ? 'on' : ''; b.onclick = () => setLevel(k); return b; })); }
+function setLevel(id) { if (id === levelId) return; levelId = id; try { localStorage.setItem('uni.level', id); } catch {} buildStage(); placePickups(); restart(); drawLevels(); }
+function toMenu() { restart(); state = 'menu'; drawLevels(); show('menu'); }
+function pause() { if (state !== 'play' || sim.mode === 'done') return; state = 'tune'; audio.ride(0, false); drawTune(); missing('hunt'); show('tune'); }
 function drawSchemes() {
   for (const id of ['schemeA', 'schemeB']) $(id).replaceChildren(...['tilt', 'drag'].map(k => { const b = document.createElement('button'); b.textContent = SCHEMES[k].name; b.className = T.scheme === k ? 'on' : ''; b.onclick = () => { save('scheme', k); drawSchemes(); }; return b; }));
   const s = canTilt ? T.scheme : 'thumb'; $('help').replaceChildren(...SCHEMES[s].help.map(t => { const l = document.createElement('li'); l.textContent = t; return l; })); $('schemeA').hidden = !canTilt;
@@ -219,6 +242,7 @@ function drawTune() {
   const p = report.fps ? `Last ride: ${report.fps} fps, slowest frame ${report.worst.toFixed(1)} ms, game code uses ${report.work.toFixed(1)} ms of the 8.3 ms a frame has at 120. Resolution ${Math.round(scale * 100)}%, ${renderer.info.render.triangles.toLocaleString()} triangles, ${renderer.info.render.calls} draw calls.` : '';
   $('perf').textContent = p + (report.mid > 14 && report.work < 6 ? ' The phone is only showing this page at 60. Check that Smooth Display is on in Android display settings and battery saver is off.' : '');
 }
+$('keep').onclick = () => { sim.mode = 'ride'; play(); }; $('endMenu').onclick = $('toMenu').onclick = toMenu;
 $('gear').onclick = pause; $('close').onclick = play; $('again').onclick = () => { restart(); play(); }; $('restart').onclick = () => { restart(); play(); };
 $('recenter').onclick = () => { input.center(); $('recenter').textContent = 'Tilt center set'; setTimeout(() => $('recenter').textContent = 'Reset tilt center', 1200); };
 $('respawn').onclick = () => { sim.mode = 'ride'; sim.place(level.checks[sim.check], 3.5); crashInfo = null; view.init = false; snap(prev); snap(cur); play(); };
@@ -250,5 +274,5 @@ $('go').onclick = async () => {
   if (touch) try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch {}
   await new Promise(r => setTimeout(r, touch ? 250 : 0)); input.center(); $('go').textContent = 'Ride'; play();
 };
-$('go').textContent = 'Getting ready'; drawSchemes(); update(0.001); requestAnimationFrame(frame); initMotion();
-window.__game = { sim, level, input, inp, T, update, render: () => renderer.render(scene, cam), info: renderer.info, world, play, pause, view, get state() { return state; } };
+$('go').textContent = 'Getting ready'; drawSchemes(); drawLevels(); update(0.001); requestAnimationFrame(frame); initMotion();
+window.__game = { get sim() { return sim; }, get level() { return level; }, get world() { return world; }, setLevel, input, inp, T, update, render: () => renderer.render(scene, cam), info: renderer.info, play, pause, view, get state() { return state; } };
