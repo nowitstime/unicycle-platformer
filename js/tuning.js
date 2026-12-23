@@ -12,9 +12,12 @@ export const TUNE = {
   // riding
   // Tilt decides how hard you pull. You start gently and keep gaining, and speed won from hills, flips and hops stays with you.
   topSpeed: 27,        // (panel) where full tilt stops gaining on the flat
-  accel: 6.5,          // (panel) strongest pull
-  startPush: 0.55,     // share of that pull from a standstill, growing to all of it at 7 m/s
+  accel: 5.4,          // (panel) strongest pull
+  startPush: 0.6,     // share of that pull from a standstill, growing to all of it at 7 m/s
   brake: 14,           // (panel) braking at full back tilt
+  fade: 0.33,          // (panel) how fast speed above that fades while you tilt forward. 1 = as fast as drag alone, 0 = never
+  climbHelp: 0.35,     // share of a hill's pull felt when crawling up it, so steep ground slows you but rarely stops you
+  respawnSpeed: 9,     // rolling start after a fall, when the way ahead is clear
   settle: 0.5,         // extra slowing while coasting level
   drag: 0.05, dragSq: 0.0025,   // (panel) low drag = long coasting
   maxSpeed: 40,        // nothing goes faster than this
@@ -29,15 +32,20 @@ export const TUNE = {
   jump: 9.5,           // (panel)
   holdTime: 0.26,      // holding this long gives full height
   gravHold: 10, gravRise: 32, gravLaunch: 21, gravFall: 24,
-  coyote: 0.11, buffer: 0.13,
-  hopBoost: 1.8,       // (panel) speed gained by jumping again right as you land. 0 = off
+  coyote: 0.16, buffer: 0.13,
+  hopBoost: 2.6,         // (panel) speed gained by jumping again right as you land. 0 = off
   hopWindow: 0.15,     // seconds after landing that still count
   earlyHop: 0.16,      // a tap this many seconds before landing is the next jump, not a flip
-  hopMax: 35,          // hops stop adding speed here
+  hopFlat: 25,         // (panel) on flat ground hops stop adding speed here
+  hopMax: 38,          // on a good downslope they pay up to here
   spin: 14,            // (panel) flip speed, radians per second
-  flipLift: 5,         // (panel) the little boost a flip gives, once per jump
-  flipBoost: 2.5,      // speed gained for landing a flip
-  landOK: 1.25, landPerfect: 0.5,
+  flipLift: 5,         // (panel) front flip: a little height, once per jump
+  flipDash: 3.5,       // (panel) front flip: extra forward speed. You only keep it by landing downhill
+  dashCost: 1.5,       // landing a front flip on the flat takes back this many times the extra speed
+  backLift: 5,         // (panel) backflip: upward kick, plus 0.35 for every m/s you are doing
+  backMax: 12.5,       // backflip: most upward speed
+  backCost: 0.5,       // (panel) backflip: share of your speed it uses up
+  landOK: 1.45, landPerfect: 0.5,
 
   // bumping into things
   climb: 1.55,         // things up to this high are ridden over, for a wobble and some speed
@@ -52,7 +60,7 @@ export const TUNE = {
 
   // steering
   turnSlow: 2.7, turnFast: 1.25,   // turn rate (rad/s) at walking pace and at full speed
-  airTurn: 0.9, airPush: 9,       // how much you can correct a jump in mid-air
+  airTurn: 0.9, airPush: 9, airBrake: 7, airDrive: 0.6, airDive: 0.3, airFloat: 0.25,       // how much you can correct a jump in mid-air
 
   // camera, behind the right shoulder
   camBack: 6.4,        // (panel)

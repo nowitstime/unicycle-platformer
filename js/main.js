@@ -17,10 +17,10 @@ const SLIDERS = [
   ['steerDeg', 'Steering: tilt needed', 10, 45, 1, 'deg'], ['fwdDeg', 'Forward: tilt needed', 8, 40, 1, 'deg'], ['dragPx', 'Forward: thumb travel', 30, 140, 5, 'px'],
   ['turnFast', 'Turning at speed', 0.6, 2.4, 0.05, ''], ['turnSlow', 'Turning when slow', 1.2, 4, 0.1, ''], ['wobble', 'Balance difficulty', 0, 3, 0.1, ''],
   ['steadySpeed', 'Speed where you steady up', 2, 12, 0.5, 'm/s'],
-  ['topSpeed', 'Top speed on the flat', 10, 40, 0.5, 'm/s'], ['accel', 'Acceleration', 3, 20, 0.5, ''], ['brake', 'Braking', 4, 25, 0.5, ''], ['drag', 'Coasting: drag', 0, 0.6, 0.01, ''], ['hopBoost', 'Timed hop: speed gained (0 = off)', 0, 4, 0.1, ''], ['slopePull', 'Hill pull', 5, 35, 1, ''],
-  ['jump', 'Jump power', 6, 14, 0.25, ''], ['spin', 'Flip speed', 8, 22, 0.5, ''], ['flipLift', 'Flip lift', 0, 10, 0.5, ''],
+  ['topSpeed', 'Top speed on the flat', 10, 40, 0.5, 'm/s'], ['accel', 'Acceleration', 3, 20, 0.5, ''], ['brake', 'Braking', 4, 25, 0.5, ''], ['drag', 'Coasting: drag', 0, 0.6, 0.01, ''], ['fade', 'Won speed: how fast it fades', 0, 1, 0.03, ''], ['hopBoost', 'Timed hop: speed gained (0 = off)', 0, 5, 0.1, ''], ['hopFlat', 'Timed hop: stops paying on the flat at', 10, 38, 0.5, 'm/s'], ['slopePull', 'Hill pull', 5, 35, 1, ''],
+  ['jump', 'Jump power', 6, 14, 0.25, ''], ['spin', 'Flip speed', 8, 22, 0.5, ''], ['flipLift', 'Front flip: height', 0, 10, 0.5, ''], ['flipDash', 'Front flip: extra reach', 0, 10, 0.5, ''], ['backLift', 'Backflip: height', 0, 12, 0.5, ''], ['backCost', 'Backflip: speed used up', 0, 0.9, 0.05, ''],
   ['wallJump', 'Wall bounce: height (0 = off)', 0, 14, 0.5, ''], ['wallKeep', 'Wall bounce: speed kept', 0.4, 1.3, 0.05, ''],
-  ['airPush', 'Air control: forward and back', 0, 20, 0.5, ''], ['airTurn', 'Air control: turning', 0, 2, 0.05, ''],
+  ['airPush', 'Air control: forward', 0, 20, 0.5, ''], ['airBrake', 'Air control: back', 0, 20, 0.5, ''], ['airDive', 'Tilt forward in the air: drop faster', 0, 1, 0.05, ''], ['airTurn', 'Air control: turning', 0, 2, 0.05, ''],
   ['camBack', 'Camera distance', 3.5, 12, 0.1, 'm'], ['camUp', 'Camera height', 1.2, 7, 0.1, 'm'], ['camSide', 'Camera over shoulder', -2, 2, 0.1, 'm'],
 ];
 const DEFAULTS = { ...TUNE, scheme: 'tilt', dragPx: 70, sound: true };
@@ -31,8 +31,9 @@ const oldSettings = () => { const o = JSON.parse(localStorage.getItem('uni.setti
 const read3 = () => { const o = JSON.parse(localStorage.getItem('uni.settings3') || 'null'); if (o) for (const k of ['topSpeed', 'accel', 'brake', 'drag', 'hopBoost']) delete o[k]; return o; };
 // Round two's coasting number belonged to the old speed model, so it goes back to the new default.
 const read2 = () => { const o = JSON.parse(localStorage.getItem('uni.settings2') || 'null'); if (o) delete o.drag; return o; };
-try { Object.assign(saved, JSON.parse(localStorage.getItem('uni.settings4') || 'null') || read3() || read2() || oldSettings()); for (const k in saved) if (k in T) T[k] = saved[k]; } catch {}
-const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni.settings4', JSON.stringify(saved)); } catch {} };
+const read4 = () => { const o = JSON.parse(localStorage.getItem('uni.settings4') || 'null'); if (o) for (const k of ['topSpeed', 'accel', 'drag', 'hopBoost', 'flipLift', 'airPush']) delete o[k]; return o; };
+try { Object.assign(saved, JSON.parse(localStorage.getItem('uni.settings5') || 'null') || read4() || read3() || read2() || oldSettings()); for (const k in saved) if (k in T) T[k] = saved[k]; } catch {}
+const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni.settings5', JSON.stringify(saved)); } catch {} };
 
 // ---- Scene
 const renderer = new THREE.WebGLRenderer({ canvas: handOver($('c')), antialias: true, powerPreference: 'high-performance', stencil: false });
@@ -84,18 +85,20 @@ const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 0.98, 28).rotateX(-Math.
 // Scarf: a short rope drawn as a ribbon.
 const SN = 9, rope = Array.from({ length: SN }, () => ({ p: new THREE.Vector3(), q: new THREE.Vector3() })), sg = new THREE.BufferGeometry(), sp = new Float32Array(SN * 6), si = []; for (let i = 0; i < SN - 1; i++) si.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
 sg.setAttribute('position', new THREE.BufferAttribute(sp, 3).setUsage(THREE.DynamicDrawUsage)); sg.setIndex(si); const scarf = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ color: '#2f6fd0', side: THREE.DoubleSide })); scarf.frustumCulled = false; scene.add(scarf);
-const neck = new THREE.Vector3(); let ropeInit = false;
+const neck = new THREE.Vector3(); let ropeInit = false, ropeSeg = 0.14; const scarfPlain = new THREE.Color('#2f6fd0'), scarfGold = new THREE.Color('#ffd23e');
 function updateScarf(dt, t) {
   rider.body.updateWorldMatrix(true, false); neck.set(-0.12, 1.46, 0).applyMatrix4(rider.body.matrixWorld);
   if (!ropeInit || neck.distanceToSquared(rope[0].p) > 25) { for (const n of rope) { n.p.copy(neck); n.q.copy(neck); } ropeInit = true; }
+  // The scarf grows and turns gold with every smooth landing in a row.
+  const flow = sim ? Math.min(6, sim.flow) : 0; ropeSeg += (0.14 * (1 + flow * 0.17) - ropeSeg) * ease(4, dt); scarf.material.color.lerpColors(scarfPlain, scarfGold, clamp((ropeSeg / 0.14 - 1) / 0.7, 0, 1));
   rope[0].p.copy(neck); const f = Math.min(dt, 0.02);
   for (let i = 1; i < SN; i++) { const n = rope[i], x = n.p.x, y = n.p.y, z = n.p.z, k = 0.94; n.p.x += (x - n.q.x) * k; n.p.y += (y - n.q.y) * k - 7 * f * f + Math.sin(t * 11 - i) * 0.0035; n.p.z += (z - n.q.z) * k + Math.sin(t * 9 - i * 0.8) * 0.004; n.q.set(x, y, z); }
-  for (let k = 0; k < 3; k++) for (let i = 1; i < SN; i++) { const a = rope[i - 1].p, b = rope[i].p, dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, l = Math.hypot(dx, dy, dz) || 1, s = 0.14 / l; if (l > 0.14) b.set(a.x + dx * s, a.y + dy * s, a.z + dz * s); }
+  for (let k = 0; k < 3; k++) for (let i = 1; i < SN; i++) { const a = rope[i - 1].p, b = rope[i].p, dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, l = Math.hypot(dx, dy, dz) || 1, s = ropeSeg / l; if (l > ropeSeg) b.set(a.x + dx * s, a.y + dy * s, a.z + dz * s); }
   for (let i = 0; i < SN; i++) { const p = rope[i].p, w = 0.09; sp.set([p.x, p.y + w, p.z, p.x, p.y - w, p.z], i * 6); } sg.attributes.position.needsUpdate = true;
 }
 
 // ---- State shared by the loop and the menus
-let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, kick = 0, push = 0, squash = 0, squashV = 0, hintT = 0, yaw = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null, redoT = 0;
+let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, kick = 0, push = 0, squash = 0, squashV = 0, hintT = 0, yaw = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null, redoT = 0, ringOn = false;
 const DT = 1 / 240, inp = { fwd: 0, steer: 0, hold: false, press: false }, prev = {}, cur = {}, view = { h: 0, x: 0, y: 0, z: 0, up: 0, look: 0, fov: 0, init: false };
 const snap = o => { o.x = sim.x; o.y = sim.sy; o.z = sim.z; o.h = sim.h; o.lean = sim.lean; o.side = sim.side; o.roll = sim.roll; }; snap(prev); snap(cur);
 const buzz = ms => { if (touch) try { navigator.vibrate?.(ms); } catch {} };
@@ -113,7 +116,8 @@ function handle(e) {
       else if (e.air > 1.5 && e.perfect) pop('Big air!'); break; }
     case 'coin': combo = comboT > 0 ? combo + 1 : 0; comboT = 1.3; audio.coin(combo); $('coins').textContent = sim.coins; { const p = level.coins[e.i]; coinT[e.i] = 0.001; burst(p[0], p[1], p[2], 4, [PAL.coin, '#fff6c0'], 2.5, 2.5, 0.09, 0.35); } break;
     case 'star': audio.star(); buzz(60); pop(sim.stars === level.stars.length ? 'Every star!' : level.starNames ? level.starNames[e.i] + '!' : 'Star!'); stars[e.i].visible = false; drawStars(); { const p = level.stars[e.i]; burst(p[0], p[1], p[2], 34, [PAL.star, '#fff', '#ffb52e'], 7, 7, 0.17, 1); } break;
-    case 'hop': audio.hop(e.n); buzz(15); kick = Math.max(kick, 0.35); pop(e.n > 1 ? `Hop x${e.n}` : 'Timed hop!'); burst(e.x, e.y - R, e.z, 8 + Math.min(12, e.n * 2), ['#fff', PAL.star], 5, 1.5, 0.11, 0.4); break;
+    case 'smooth': audio.smooth(e.n, e.gain); buzz(e.gain > 4 ? 35 : 20); kick = Math.max(kick, clamp(e.gain * 0.35, 0.6, 2.2)); burst(e.x, e.y - R, e.z, Math.min(26, 10 + e.gain * 2 | 0), ['#fff', '#ffe9a8', PAL.star], 6, 1.2, 0.13, 0.55); if (e.gain > 2.5 || e.n > 2) pop(e.n > 1 ? `Smooth x${e.n}` : 'Smooth!'); break;
+    case 'hop': audio.hop(e.n); buzz(15); kick = Math.max(kick, 0.35); if (e.n > 2) pop(`Hop x${e.n}`); burst(e.x, e.y - R, e.z, 8 + Math.min(12, e.n * 2), ['#fff', PAL.star], 5, 1.5, 0.11, 0.4); break;
     case 'touch': audio.land(4); squashV = -5; break;
     case 'wall': audio.wall(); squashV = 8; kick = 2; shake = 0.08; buzz(25); pop('Wall kick!'); burst(e.x, e.y + 0.3, e.z, 16, ['#fff', PAL.rockTop, PAL.dirtA], 5, 3, 0.14, 0.5); break;
     case 'flip': audio.whoosh(e.dir); kick = 1; buzz(12); burst(e.x, e.y + 0.6, e.z, 10, ['#fff', '#bfe9ff'], 4, 1.5, 0.1, 0.4); break;
@@ -170,7 +174,13 @@ function update(dt) {
   sim.under(x, z, sim.y + 0.3); const gy = sim.hit, hgt = y - R - gy; let wy = gy;
   if (inAir) for (const r of level.rivers) { const dx = x - r.x, dz = z - r.z; if (r.y > wy && Math.abs(dx * r.cos + dz * r.sin) < r.half + 2 && Math.abs(dz * r.cos - dx * r.sin) < r.span) wy = r.y; }
   shadow.position.set(x, wy + 0.03, z); shadow.scale.setScalar(1 + clamp(hgt * 0.03, 0, 0.5)); shadow.rotation.set(0, -h, sim.ground ? Math.atan(sim.slope) : 0); shadow.visible = !crashInfo;
-  ring.position.set(x, wy + 0.05, z); ring.visible = inAir && hgt > 1.1; ring.scale.setScalar(1 + clamp(hgt * 0.05, 0, 0.7));
+  // The ring marks where you will come down: white on level ground, green on a downslope that gives you speed, orange in water.
+  const spot = inAir && hgt > 0.5 && !sim.cling ? sim.landing(inp.fwd, inp.hold) : null; ring.visible = !!spot && spot.t > 0.12;
+  if (ring.visible) {
+    let ry = spot.y, wet = false; for (const r of level.rivers) { const dx = spot.x - r.x, dz = spot.z - r.z; if (r.y > ry && Math.abs(dx * r.cos + dz * r.sin) < r.half + 2 && Math.abs(dz * r.cos - dx * r.sin) < r.span) { ry = r.y; wet = true; } }
+    const near = ringOn ? ease(20, dt) : 1; ringOn = true; ring.position.x += (spot.x - ring.position.x) * near; ring.position.z += (spot.z - ring.position.z) * near; ring.position.y += (ry + 0.06 - ring.position.y) * near;
+    ring.rotation.set(0, -h, wet ? 0 : Math.atan(spot.slope)); ring.scale.setScalar(1.1 + clamp(spot.t * 0.7, 0, 1.2)); ring.material.color.set(wet ? '#ff8a3c' : spot.slope < -0.1 ? '#8dff6a' : '#ffffff');
+  } else ringOn = false;
 
   // Coins and stars
   let ch = false; for (let i = 0; i < level.coins.length; i++) {
@@ -268,12 +278,14 @@ function restart() { sim.reset(); snap(prev); snap(cur); crashInfo = null; view.
 // Restart without leaving the ride. Right after a fall one tap does it; while riding you hold it, so a stray thumb can't throw a run away.
 const redo = $('redo'); let redoHold = 0;
 function restartNow() { redoCancel(); redoT = 0; redo.classList.remove('now'); input.clear(); restart(); buzz(25); pop('Go!'); }
+// Levels made of short lines can put you back at the start of the one you are on.
+function retryLine() { if (!sim.retry?.()) return false; redoT = 0; redo.classList.remove('now'); input.clear(); buzz(25); return true; }
 function redoCancel() { clearTimeout(redoHold); redoHold = 0; redo.classList.remove('hold'); }
 redo.addEventListener('pointerdown', e => {
-  e.preventDefault(); e.stopPropagation(); if (state !== 'play') return; if (redoT > 0) return restartNow();
+  e.preventDefault(); e.stopPropagation(); if (state !== 'play') return; if (redoT > 0) { if (!retryLine()) restartNow(); return; }
   redoCancel(); redo.setPointerCapture(e.pointerId); redo.classList.add('hold'); redoHold = setTimeout(() => { if (state === 'play') restartNow(); else redoCancel(); }, 400);
 });
-for (const t of ['pointerup', 'pointercancel']) redo.addEventListener(t, () => { if (redoHold) { redoCancel(); hint('Hold Restart to start over', 1.6); } });
+for (const t of ['pointerup', 'pointercancel']) redo.addEventListener(t, () => { if (redoHold) { redoCancel(); if (!retryLine()) hint('Hold Restart to start over', 1.6); } });
 addEventListener('keydown', e => { if (e.code === 'KeyR' && !e.repeat && !e.ctrlKey && !e.metaKey && state === 'play') restartNow(); });
 function showEnd() {
   if (sim.mode !== 'done' || state !== 'play') return; state = 'end'; const b = best(), nb = !b || sim.time < b; if (nb) try { localStorage.setItem(bestKey(), JSON.stringify(sim.time)); } catch {}
@@ -303,7 +315,7 @@ $('center').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPro
 $('recenter').onclick = () => { input.center(); $('recenter').textContent = 'Tilt center set'; setTimeout(() => $('recenter').textContent = 'Reset tilt center', 1200); };
 $('respawn').onclick = () => { sim.mode = 'ride'; sim.place(level.checks[sim.check], 3.5); crashInfo = null; view.init = false; snap(prev); snap(cur); play(); };
 $('sound').onclick = () => { save('sound', !T.sound); audio.mute(!T.sound); $('sound').textContent = 'Sound: ' + (T.sound ? 'on' : 'off'); };
-$('defaults').onclick = () => { for (const k in saved) delete saved[k]; Object.assign(T, DEFAULTS); try { localStorage.removeItem('uni.settings'); localStorage.removeItem('uni.settings2'); localStorage.removeItem('uni.settings3'); localStorage.removeItem('uni.settings4'); } catch {} drawTune(); };
+$('defaults').onclick = () => { for (const k in saved) delete saved[k]; Object.assign(T, DEFAULTS); try { localStorage.removeItem('uni.settings'); localStorage.removeItem('uni.settings2'); localStorage.removeItem('uni.settings3'); localStorage.removeItem('uni.settings4'); localStorage.removeItem('uni.settings5'); } catch {} drawTune(); };
 $('copy').onclick = async () => { const t = JSON.stringify(Object.fromEntries(Object.entries(T).filter(([k]) => T[k] !== DEFAULTS[k]))); try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copied'; } catch { $('perf').textContent = t; } setTimeout(() => $('copy').textContent = 'Copy settings', 1200); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 addEventListener('keydown', e => { if (e.code === 'Escape') state === 'play' ? pause() : state === 'tune' && play(); });

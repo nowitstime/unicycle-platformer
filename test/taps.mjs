@@ -5,7 +5,7 @@ let bad = 0;
 const world = k => { const H = new Float32Array((N + 1) * 5); for (let j = 0; j < 5; j++) for (let i = 0; i <= N; i++) H[j * (N + 1) + i] = (i * 2 - 20) * k;
   const L = { pieces: [], coins: [], stars: [], pads: [], rivers: [], checks: [{ x: 0, y: 0, z: 0, h: 0 }], finish: { x: 1e9, y: 0, z: 0, h: 0 }, land: { x0: -20, z0: -4, nx: N, nz: 4, cell: 2, H, D: new Float32Array(H.length) } };
   if (globalThis.WALL) L.pieces.push(globalThis.WALL); indexPieces(L); return L; };
-const start = (L, v) => { const s = new Sim(L, TUNE); s.started = true; s.v = v; s.safe = 0; for (let i = 0; i < 60; i++) { s.step({ fwd: 0.6, steer: 0, hold: false, press: false }, DT); } s.events.length = 0; return s; };
+const start = (L, v) => { const s = new Sim(L, TUNE); s.started = true; s.v = v; s.safe = 0; for (let i = 0, g = 0; i < 2000 && g < 60; i++) { s.step({ fwd: 0.6, steer: 0, hold: false, press: false }, DT); g = s.ground ? g + 1 : 0; } s.v = v; s.events.length = 0; return s; };
 function run(L, v, hold, tapAt, stop) {           // tapAt: seconds after takeoff for the second tap. null = never
   const s = start(L, v), ev = []; let landed = null;
   for (let i = 0, t = 0; t < 4; i++, t += DT) {
