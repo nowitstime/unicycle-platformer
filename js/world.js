@@ -10,7 +10,9 @@ export const PAL = {
   dirtA: '#dcb072', dirtB: '#cc9a5b', dirtSide: '#94673c', woodA: '#d98d4a', woodB: '#c67a3b', log: '#8d5a34', logEnd: '#e3bd84', rock: '#9aa3a8', rockTop: '#bcc6c7',
   pine: ['#1f7a4d', '#2f8c50', '#17694a'], round: ['#3f9f47', '#5bb243', '#83bd3c'], trunk: '#7a4f30', water: '#37b2d6', deep: '#2092c4', shallow: '#74d6dc', foam: '#e2f8f6', cap: '#e8402f', capDot: '#fff6e6', stem: '#f3e3c4',
   coin: '#ffc928', star: '#ffe14a', flag: '#ff5a3c', flagOn: '#ffe14a',
+  hillFar: '#a3cdd9', hillNear: '#82b9a8', lightSky: '#d6eeff', lightGround: '#86a05c',
 };
+const FOREST = { ...PAL };                                           // a level can swap any of these with L.colours
 const col = {}; const C = h => col[h] || (col[h] = new THREE.Color(h));
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t], rgb = h => C(h).toArray(), times = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 const ramp = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -68,6 +70,7 @@ const clearView = mat => { mat.onBeforeCompile = s => { s.uniforms.rider = rider
   }`); }; return mat; };
 
 export function buildWorld(L, scene) {
+  Object.assign(PAL, FOREST, L.colours);
   const mat = clearView(new THREE.MeshLambertMaterial({ vertexColors: true })), r = rng(3);
   // Everything goes into square chunks, so what is off screen costs nothing.
   const chunks = new Map(), SZ = 48;
@@ -201,14 +204,14 @@ export function buildWorld(L, scene) {
   { const geo = new THREE.SphereGeometry(400, 24, 20), p = geo.attributes.position, c = new Float32Array(p.count * 3), [top, mid, low, glow] = [PAL.skyTop, PAL.skyMid, PAL.skyLow, PAL.skySun].map(rgb), sl = Math.hypot(...SUN);
     for (let i = 0; i < p.count; i++) { const y = p.getY(i) / 400, warm = Math.max(0, (p.getX(i) * SUN[0] + p.getY(i) * SUN[1] + p.getZ(i) * SUN[2]) / 400 / sl) ** 5; c.set(mix(y < 0.2 ? mix(low, mid, ramp(0, 0.2, y)) : mix(mid, top, ramp(0.2, 0.62, y)), glow, warm * 0.6), i * 3); }
     geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); const sky = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })); sky.renderOrder = -2;
-    const hm = new Mesher(), n = 48, haze = rgb(PAL.fog); for (const [rad, base, amp, color] of [[330, 26, 30, '#a3cdd9'], [290, 8, 24, '#82b9a8']]) for (let i = 0; i < n; i++) {
+    const hm = new Mesher(), n = 48, haze = rgb(PAL.fog); for (const [rad, base, amp, color] of [[330, 26, 30, PAL.hillFar], [290, 8, 24, PAL.hillNear]]) for (let i = 0; i < n; i++) {
       const pt = k => { const t = (k % n) / n * Math.PI * 2, y = base + amp * (0.5 + 0.5 * Math.sin(t * 5 + rad) * Math.sin(t * 11 + 1)); return [Math.cos(t) * rad, y, Math.sin(t) * rad]; }, A = pt(i), B = pt(i + 1), a = [A[0], -30, A[2]], b = [B[0], -30, B[2]], q = rgb(color); hm.tri3(a, A, B, haze, q, q); hm.tri3(a, B, b, haze, q, haze); }
     const cl = new THREE.SphereGeometry(1, 8, 6), white = rgb('#ffffff'), under = rgb('#c3ddec'); for (let i = 0; i < cl.attributes.position.count; i++) cl.attributes.position.setY(i, Math.max(-0.35, cl.attributes.position.getY(i)));       // flat bottoms
     for (let i = 0; i < 14; i++) { const t = i / 14 * 6.28 + r(), y = 95 + r() * 70, big = 0.7 + r() * 0.6; [[-1.5, 9, 5], [-0.5, 14, 11], [0.6, 12, 8], [1.6, 8, 4]].forEach(([u, w, h]) => hm.soft(cl, (x, v) => mix(under, white, ramp(-0.35, 0.45, v)), M(Math.cos(t) * 270 - u * 14 * big * Math.sin(t), y + h * 0.35 * big, Math.sin(t) * 270 + u * 14 * big * Math.cos(t), w * big, h * big, w * big))); }
     const hills = new THREE.Mesh(hm.build(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide })); hills.renderOrder = -1; sky.add(hills); sky.frustumCulled = hills.frustumCulled = false; scene.add(sky); var back = sky; }
 
   scene.fog = new THREE.Fog(PAL.fog, 55, 210);
-  scene.add(new THREE.HemisphereLight('#d6eeff', '#86a05c', 1.65)); const sun = new THREE.DirectionalLight(PAL.sun, 2.5); sun.position.set(...SUN); scene.add(sun);
+  scene.add(new THREE.HemisphereLight(PAL.lightSky, PAL.lightGround, 1.65)); const sun = new THREE.DirectionalLight(PAL.sun, 2.5); sun.position.set(...SUN); scene.add(sun);
   return { mat, pads, flags, back, tris, tick(t, x, y, z) { tide.value = t; if (x !== undefined) rider.value.set(x, y, z); } };
 }
 
