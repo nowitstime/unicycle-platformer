@@ -4,6 +4,7 @@ import { buildLevel, landAt, along, topAt, piecesNear } from './level.js';
 import { Sim, R } from './sim.js';
 import { buildOpenForest, OpenSim } from './openforest.js';
 import { buildBigTree, BigTreeSim } from './bigtree.js';
+import { buildCanyon, CanyonSim } from './canyon.js';
 import { Input, SCHEMES } from './input.js';
 import { Audio } from './audio.js';
 import { handOver, startClock } from './clock.js';
@@ -38,11 +39,11 @@ const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni
 // ---- Scene
 const renderer = new THREE.WebGLRenderer({ canvas: handOver($('c')), antialias: true, powerPreference: 'high-performance', stencil: false });
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(60, 1, 0.2, 700);
-const LEVELS = { bigtree: { name: 'Big tree valley', build: buildBigTree, Sim: BigTreeSim }, open: { name: 'Open forest', build: buildOpenForest, Sim: OpenSim }, trail: { name: 'Forest trail', build: buildLevel, Sim } };
+const LEVELS = { canyon: { name: 'Echo canyon', build: buildCanyon, Sim: CanyonSim }, bigtree: { name: 'Big tree valley', build: buildBigTree, Sim: BigTreeSim }, open: { name: 'Open forest', build: buildOpenForest, Sim: OpenSim }, trail: { name: 'Forest trail', build: buildLevel, Sim } };
 let level, world, sim, stage, levelId = 'open'; try { levelId = localStorage.getItem('uni.level') || levelId; } catch {} if (!LEVELS[levelId]) levelId = 'open';
 function buildStage() {
   if (stage) { scene.remove(stage); stage.traverse(o => { o.geometry?.dispose(); if (o.isInstancedMesh) o.dispose(); }); }
-  stage = new THREE.Group(); scene.add(stage); level = LEVELS[levelId].build(); world = buildWorld(level, stage); scene.fog = stage.fog; sim = new LEVELS[levelId].Sim(level, T);
+  stage = new THREE.Group(); scene.add(stage); level = LEVELS[levelId].build(); world = buildWorld(level, stage); scene.fog = stage.fog; sim = new LEVELS[levelId].Sim(level, T); $('redo').textContent = sim.retry ? 'Retry' : 'Restart';
 }
 buildStage(); const rider = buildRider(world.mat, scene);
 const audio = new Audio(); audio.on = T.sound; const input = new Input($('touch'), T);
@@ -343,4 +344,4 @@ $('go').onclick = async () => {
   await new Promise(r => setTimeout(r, touch ? 250 : 0)); input.center(true); $('go').textContent = 'Ride'; play();
 };
 $('go').textContent = 'Getting ready'; drawSchemes(); drawLevels(); update(0.001); ticker = startClock(frame); initMotion();
-window.__game = { get sim() { return sim; }, get level() { return level; }, get world() { return world; }, setLevel, input, inp, T, update, render: () => renderer.render(scene, cam), info: renderer.info, get report() { return { ...report, scale }; }, play, pause, view, get state() { return state; } };
+window.__game = { scene, cam, get sim() { return sim; }, get level() { return level; }, get world() { return world; }, setLevel, input, inp, T, update, render: () => renderer.render(scene, cam), info: renderer.info, get report() { return { ...report, scale }; }, play, pause, view, get state() { return state; } };
