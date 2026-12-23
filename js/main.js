@@ -43,7 +43,7 @@ const audio = new Audio(); audio.on = T.sound; const input = new Input($('touch'
 let scale = 1, maxScale = 1;
 function resize() {
   const w = innerWidth, h = innerHeight; maxScale = Math.min(devicePixelRatio || 1, 2); renderer.setPixelRatio(maxScale * scale); renderer.setSize(w, h, false);
-  cam.aspect = w / h; cam.baseFov = w > h ? 56 : 74; cam.updateProjectionMatrix();
+  cam.aspect = w / h; cam.baseFov = w > h ? 56 : 78; cam.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
 
@@ -219,7 +219,9 @@ function frame(now) {
 const show = id => { for (const s of ['menu', 'tune', 'end']) $(s).hidden = s !== id; $('hud').hidden = id === 'menu'; document.body.className = id ? 'menu' : ''; input.off = !!id; input.clear(); };
 const bestKey = () => levelId === 'trail' ? 'uni.best' : 'uni.best.' + levelId;
 const best = () => { try { return JSON.parse(localStorage.getItem(bestKey())); } catch { return null; } };
-function play() { state = 'play'; show(null); last = 0; seen = 0; $('level').style.display = input.live ? 'block' : 'none'; audio.start(); }
+// Ride the way the phone is being held, upright or sideways, and stop it rotating mid-turn. Menus may rotate.
+const holdWay = on => { if (touch) try { if (on) screen.orientation.lock(screen.orientation.type).catch(() => {}); else screen.orientation.unlock(); } catch {} };
+function play() { holdWay(true); state = 'play'; show(null); last = 0; seen = 0; $('level').style.display = input.live ? 'block' : 'none'; audio.start(); }
 function restart() { sim.reset(); input.center(); snap(prev); snap(cur); crashInfo = null; view.init = false; coinT.fill(0); update.done = false; hinted.clear(); stars.forEach(s => s.visible = true); drawStars(); $('coins').textContent = 0; lastSec = -1; }
 function showEnd() {
   if (sim.mode !== 'done' || state !== 'play') return; state = 'end'; const b = best(), nb = !b || sim.time < b; if (nb) try { localStorage.setItem(bestKey(), JSON.stringify(sim.time)); } catch {}
@@ -231,7 +233,7 @@ function missing(id) { const m = (level.starNames || []).filter((_, i) => !sim.s
 function drawLevels() { $('levels').replaceChildren(...Object.keys(LEVELS).map(k => { const b = document.createElement('button'); b.textContent = LEVELS[k].name; b.className = levelId === k ? 'on' : ''; b.onclick = () => setLevel(k); return b; })); }
 function setLevel(id) { if (id === levelId) return; levelId = id; try { localStorage.setItem('uni.level', id); } catch {} buildStage(); placePickups(); restart(); drawLevels(); }
 function toMenu() { restart(); state = 'menu'; drawLevels(); show('menu'); }
-function pause() { if (state !== 'play' || sim.mode === 'done') return; state = 'tune'; audio.ride(0, false); drawTune(); missing('hunt'); show('tune'); }
+function pause() { if (state !== 'play' || sim.mode === 'done') return; state = 'tune'; holdWay(false); audio.ride(0, false); drawTune(); missing('hunt'); show('tune'); }
 function drawSchemes() {
   for (const id of ['schemeA', 'schemeB']) $(id).replaceChildren(...['tilt', 'drag'].map(k => { const b = document.createElement('button'); b.textContent = SCHEMES[k].name; b.className = T.scheme === k ? 'on' : ''; b.onclick = () => { save('scheme', k); drawSchemes(); }; return b; }));
   const s = canTilt ? T.scheme : 'thumb'; $('help').replaceChildren(...SCHEMES[s].help.map(t => { const l = document.createElement('li'); l.textContent = t; return l; })); $('schemeA').hidden = !canTilt;
@@ -271,7 +273,7 @@ $('go').onclick = async () => {
     for (let i = 0; i < 12 && !input.live; i++) await new Promise(r => setTimeout(r, 100));
     if (!input.live) { canTilt = false; drawSchemes(); $('note').textContent = motion === 'denied' ? 'Motion was not allowed, so tilt is off. You can turn it on in this page\'s Permissions menu, or ride with thumbs.' : APP; $('go').textContent = 'Ride with thumbs'; return; }
   }
-  if (touch) try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch {}
+  if (touch) try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
   await new Promise(r => setTimeout(r, touch ? 250 : 0)); input.center(); $('go').textContent = 'Ride'; play();
 };
 $('go').textContent = 'Getting ready'; drawSchemes(); drawLevels(); update(0.001); requestAnimationFrame(frame); initMotion();
