@@ -55,8 +55,9 @@ const coinGeo = new Mesher().geo(new THREE.CylinderGeometry(0.34, 0.34, 0.1, 12)
 let coinMesh, coinT, stars, padAnim;                          // coinT: time since collected, for the pop
 const starGeo = (() => { const s = new THREE.Shape(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.42 : 0.95, a = i * Math.PI / 5; s[i ? 'lineTo' : 'moveTo'](Math.sin(a) * r, Math.cos(a) * r); } return new Mesher().geo(new THREE.ExtrudeGeometry(s, { depth: 0.22, bevelEnabled: true, bevelSize: 0.08, bevelThickness: 0.08, bevelSegments: 1 }), PAL.star, M(0, 0, -0.11)).build(); })();
 const starMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#8a5a00', emissiveIntensity: 0.6 });
+const coinMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#7a4600', emissiveIntensity: 0.55 });       // a little glow, so coins stay gold in the shade
 function placePickups() {
-  coinMesh = new THREE.InstancedMesh(coinGeo.clone(), world.mat, level.coins.length); coinMesh.frustumCulled = false; coinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); stage.add(coinMesh);
+  coinMesh = new THREE.InstancedMesh(coinGeo.clone(), coinMat, level.coins.length); coinMesh.frustumCulled = false; coinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); stage.add(coinMesh);
   coinT = new Float32Array(level.coins.length); padAnim = level.pads.map(() => 0); update.done = false;
   stars = level.stars.map(p => { const o = new THREE.Mesh(starGeo.clone(), starMat); o.position.set(...p); stage.add(o); return o; }); drawStars();
 }
@@ -192,7 +193,7 @@ function update(dt) {
   cam.position.set(px + (Math.random() - 0.5) * shake, py + (Math.random() - 0.5) * shake, pz);
   look.set(V.x + cx * 5 - cz * sd * 0.6, V.y + (menu ? 0.4 : 1.1 + V.look * 5), V.z + cz * 5 + cx * sd * 0.6); cam.up.set(0, 1, 0); cam.lookAt(look); if (!menu) cam.rotateZ(-side * 0.1);
   const fov = cam.baseFov + (menu ? -14 : V.fov); if (Math.abs(fov - cam.fov) > 0.02) { cam.fov = fov; cam.updateProjectionMatrix(); }
-  world.back.position.set(cam.position.x, cam.position.y - 12, cam.position.z);
+  world.tick(clock); world.back.position.set(cam.position.x, cam.position.y - 12, cam.position.z);
 
   // HUD. The page is only touched when something changed.
   comboT -= dt; if (hintT > 0 && (hintT -= dt) <= 0) $('hint').style.opacity = 0;
