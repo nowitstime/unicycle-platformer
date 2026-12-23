@@ -21,7 +21,7 @@ export class Sim {
     Object.assign(this, {
       x: c.x, y: c.y + R, z: c.z, h: c.h, v, vx: v * Math.cos(c.h), vz: v * Math.sin(c.h), vy: 0,
       lean: 0, spin: 0, side: 0, ground: null, slope: 0, floor: c.y, coyote: 0, buffer: 0, held: 0,
-      jumping: false, tuck: false, flipTo: null, lifted: false, sideV: 0, landT: 9, hops: 0, wallTap: 0, cling: null, brush: null, grazeT: 0, sy: c.y + R, loan: 0, flow: 0, flowT: 0, airTime: 0, safe: v ? 1.8 : 0, danger: false, crashT: 0, padT: 0,
+      jumping: false, tuck: false, flipTo: null, lifted: false, sideV: 0, landT: 9, hops: 0, wallTap: 0, cling: null, brush: null, grazeT: 0, bonkT: 0, sy: c.y + R, loan: 0, flow: 0, flowT: 0, airTime: 0, safe: v ? 1.8 : 0, danger: false, crashT: 0, padT: 0,
     });
     this.ground = this.under(c.x, c.z, c.y + 0.5);
   }
@@ -129,7 +129,7 @@ export class Sim {
       if (this.started) this.time += dt;
       if (input.press) this.buffer = T.buffer;
     }
-    this.buffer -= dt; this.safe -= dt; this.padT -= dt; this.grazeT -= dt; if ((this.flowT -= dt) < 0) this.flow = 0;
+    this.buffer -= dt; this.safe -= dt; this.padT -= dt; this.grazeT -= dt; this.bonkT -= dt; if ((this.flowT -= dt) < 0) this.flow = 0;
     this.held = hold ? this.held + dt : 0;
 
     const quick = clamp(Math.abs(this.v) / 13, 0, 1);
@@ -224,7 +224,7 @@ export class Sim {
     const n = this.wallNormal(p, this.x, this.z), into = -(c * n[0] + s * n[1]) * dir;
     if (into < (p.look === 'tree' ? T.glance + 0.1 : T.glance)) return this.graze(n, into, dir);   // trunks are thin, so they are kinder
     if (v > T.crashSpeed && this.safe <= 0) return this.crash('wall');
-    this.v = -dir * Math.min(3, v * 0.3); this.spin += dir * -1.2 * T.wobble; this.emit('bonk');
+    this.v = -dir * Math.min(3, v * 0.3); this.spin += dir * -1.2 * T.wobble * Math.min(1, v / 2); if (v > 1 && this.bonkT <= 0) this.emit('bonk'); this.bonkT = 0.3;
   }
   // Slide along the side of a wall or trunk: turns you to follow it and costs a little speed.
   graze(n, into, dir) {
@@ -268,6 +268,11 @@ export class Sim {
     let d; if (dir > 0) { this.vy = this.liftTo(1); d = Math.min(T.flipDash, Math.max(0, T.maxSpeed - f)); this.loan += d; } else { this.vy = this.liftTo(-1); d = -f * T.backCost; }
     this.vx += c * d; this.vz += s * d; this.v = f + d;
   }
+  // What a flip started now would meet, at the speed it leaves you with.
+  aheadFlip(dir, lift) {
+    const T = this.T, x = this.vx, z = this.vz, k = this.lifted ? 1 : dir < 0 ? 1 - T.backCost : 1 + T.flipDash / Math.max(4, this.v); this.vx *= k; this.vz *= k;
+    const a = this.ahead(0.4, lift); this.vx = x; this.vz = z; return a;
+  }
   liftTo(dir) { const T = this.T; return dir > 0 ? Math.max(this.vy, Math.min(this.vy + 9, T.flipLift)) : Math.max(this.vy, Math.min(T.backMax, T.backLift + 0.35 * Math.max(0, this.v))); }
 
   stepAir(fwd, rate, hold, dt) {
@@ -300,7 +305,7 @@ export class Sim {
     if (this.buffer > 0) {
       const dir = fwd < 0 ? -1 : 1, next = this.ahead(0.3), lift = this.lifted ? this.vy : this.liftTo(dir);
       // Close to landing the tap is the next jump. So is one that comes too late to get a flip round.
-      const late = this.vy < 0 && next.land <= T.earlyHop || this.flipTo === null && this.ahead(0.4, lift).land;
+      const late = this.vy < 0 && next.land <= T.earlyHop || this.flipTo === null && this.aheadFlip(dir, lift).land;
       if (T.wallJump > 0 && next.wall <= T.wallWindow) { this.buffer = 0; this.wallTap = next.wall + 0.06; }
       else if (late) { this.buffer = 0; this.wallTap = (this.ahead(0.6).land || 0.4) + 0.06; }
       else {
