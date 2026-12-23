@@ -171,12 +171,16 @@ export class OpenSim extends Sim {
   // The spot from a moment before the fall. Falling again straight away sends you to the last flag.
   place(c, v) {
     if (this.recover && !this.quick) { const now = this.lastFall; for (let i = this.spots.length - 1; i >= 0; i--) if (now - this.spots[i].t > 1.4) { c = this.spots[i]; break; } }
-    this.spots = []; super.place(c, v);
+    this.spots = []; this.flew = false; this.past = undefined; super.place(c, v);
   }
   collect() {
     const L = this.level, f = L.finish, keep = L.checks; let got = -1;
     L.checks = NONE; if (this.finished) L.finish = FAR;                 // the shared rules handle coins, stars and the arch
     super.collect(); L.checks = keep; L.finish = f;
+    // Flying through or over the arch counts too, once you land upright.
+    const past = (this.x - f.x) * Math.cos(f.h) + (this.z - f.z) * Math.sin(f.h), side = Math.abs((this.z - f.z) * Math.cos(f.h) - (this.x - f.x) * Math.sin(f.h));
+    if (this.past < 0 && past >= 0 && past < 2 && side < 7 && this.y > f.y - 1 && this.y < f.y + 12) this.flew = true;
+    this.past = past; if (this.flew && this.ground && this.mode === 'ride' && !this.finished) { this.mode = 'done'; this.emit('finish'); }
     if (this.mode === 'done') this.finished = true;
     if (!this.ground || this.mode !== 'ride') return;
     keep.forEach((q, i) => { if (i !== this.check && Math.hypot(this.x - q.x, this.z - q.z) < 6 && Math.abs(this.y - q.y) < 3) got = i; });
