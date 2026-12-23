@@ -57,10 +57,17 @@ export class Sim {
     } else { const cx = p.kind === 'disc' ? p.x : p.cx, cz = p.kind === 'disc' ? p.z : p.cz, s = p.kind === 'disc' || Math.hypot(x - cx, z - cz) > p.r ? 1 : -1; nx = (x - cx) * s; nz = (z - cz) * s; }
     const l = Math.hypot(nx, nz) || 1; return [nx / l, nz / l];
   }
-  // Is there something to kick off within t seconds of flight?
-  wallAhead(t) {
-    for (let k = 1; k <= 5; k++) { const q = t * k / 5, b = this.y - R + this.vy * q - 12 * q * q; if (this.blocked(this.x + this.vx * q, this.z + this.vz * q, b, 0.7)) return true; }
-    return false;
+  // What this flight meets first within t seconds, if it leaves now at vertical speed vy: { wall } or { land }, in seconds, or neither.
+  // Follows the ground along the way, so a rising slope counts as a landing and not as a wall.
+  ahead(t, vy = this.vy) {
+    const n = Math.ceil(t / 0.02), d = Math.hypot(this.vx, this.vz) * 0.02, pb = this.y - R; let g = this.under(this.x, this.z, pb + 0.1) ? this.hit : -1e9;
+    for (let k = 1; k <= n; k++) {
+      const q = k * 0.02, x = this.x + this.vx * q, z = this.z + this.vz * q, b = pb + vy * q - 12 * q * q;
+      g = this.under(x, z, Math.max(g + 0.3 + d * 1.2, b + 0.1)) ? this.hit : -1e9;
+      if (g >= b) return { land: q };
+      if (this.blocked(x, z, b, 1)) return { wall: q };
+    }
+    return {};
   }
   wallKick(n) {
     const T = this.T, into = Math.min(0, this.vx * n[0] + this.vz * n[1]);
@@ -231,7 +238,7 @@ export class Sim {
     const T = this.T;
     this.coyote -= dt; this.airTime += dt;
     if (this.buffer > 0 && this.coyote > 0) return this.doJump();
-    // A tap saved for a wall that never came becomes a flip after all.
+    // A tap saved for a wall or a landing that never came is looked at again.
     if (this.wallTap > 0 && (this.wallTap -= dt) <= 0 && !this.cling) this.buffer = T.buffer;
     // Touching a wall: a tap now kicks off it, otherwise you drop.
     if (this.cling) {
@@ -258,9 +265,11 @@ export class Sim {
 
     // Tap in the air = flip, the way you are leaning. Keep holding, or tap again, for another turn.
     if (this.buffer > 0) {
-      const drop = this.under(this.x, this.z, this.y - R + 0.1) ? this.y - R - this.hit : 99;
-      if (T.wallJump > 0 && this.wallTap <= 0 && this.wallAhead(T.wallWindow)) { this.buffer = 0; this.wallTap = T.wallWindow + 0.06; }
-      else if (this.vy < 0 && drop < -this.vy * T.buffer) { /* about to land: this tap is the next jump */ }
+      const next = this.ahead(0.3), lift = this.lifted ? this.vy : Math.max(this.vy, Math.min(this.vy + 9, T.flipLift));
+      // Close to landing the tap is the next jump. So is one that comes too late to get a flip round.
+      const late = this.vy < 0 && next.land <= T.earlyHop || this.flipTo === null && this.ahead(0.4, lift).land;
+      if (T.wallJump > 0 && next.wall <= T.wallWindow) { this.buffer = 0; this.wallTap = next.wall + 0.06; }
+      else if (late) { this.buffer = 0; this.wallTap = (this.ahead(0.6).land || 0.4) + 0.06; }
       else {
         this.buffer = 0;
         if (this.flipTo === null) {
@@ -307,7 +316,7 @@ export class Sim {
     const T = this.T, sl = this.slopeAt(this.x, this.z, this.y - R, Math.cos(this.h), Math.sin(this.h)), c = 1 / Math.hypot(1, sl), sn = sl * c;
     const run = this.v * c + this.vy * sn, impact = Math.max(0, this.v * sn - this.vy * c);
     const turns = Math.round(this.lean / TAU), err = this.lean - turns * TAU, flips = Math.abs(turns), air = this.airTime;
-    this.lean = err; this.brush = null;
+    this.lean = err; this.brush = null; if (this.wallTap > 0) { this.wallTap = 0; this.buffer = Math.max(this.buffer, 0.03); }   // tapped just before landing: jump now
     if (Math.abs(err) > T.landOK && this.safe <= 0) return this.crash('bail');
     const perfect = Math.abs(err) < T.landPerfect;
     this.lean = clamp(err, -0.85, 0.85);

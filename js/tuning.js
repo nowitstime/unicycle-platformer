@@ -32,6 +32,7 @@ export const TUNE = {
   coyote: 0.11, buffer: 0.13,
   hopBoost: 1.8,       // (panel) speed gained by jumping again right as you land. 0 = off
   hopWindow: 0.15,     // seconds after landing that still count
+  earlyHop: 0.16,      // a tap this many seconds before landing is the next jump, not a flip
   hopMax: 35,          // hops stop adding speed here
   spin: 14,            // (panel) flip speed, radians per second
   flipLift: 5,         // (panel) the little boost a flip gives, once per jump
