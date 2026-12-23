@@ -94,7 +94,7 @@ export function buildLevel() {
   hint(3, 'Lean in. You need speed for the ramp');
   rock(13, -7.5, 2.2, 0.9, 4); rock(19.5, -11, 2.1, 2, 5); rock(26, -14, 2.2, 3.1, 6);
   star(26, -14, 4.6); coin(13, -7.5, 2.2); coin(19.5, -11, 3.3);
-  trail(road(28)); { const b = y; trail(road(9, 2.4, { f: kickF, look: 'wood', w: 4.5, jump: 1 })); gap(7.5, -2.4, 2.4, 6, b); }
+  trail(road(28)); { const b = y; trail(road(9, 2.4, { f: kickF, look: 'wood', w: 4.5, jump: 1 })); gap(6, -2.4, 2.4, 5, b); }
   trail(road(18)); trail(turn(-50, 20));
 
   // 4. Stepping stones over a wide river. Too fast and you overshoot.
@@ -131,7 +131,7 @@ export function buildLevel() {
   check(); spd = 16; W = 9;
   hint(2, 'Full send! Flip off the ramp');
   trail(road(50, -12)); road(5); { const b = y; trail(road(14, 3.8, { f: kickF, look: 'wood', w: 6, jump: 1.2 }));
-  star(9, 0, 6.6); gap(15, -3.8, 4, 9, b); }
+  star(7.5, 0, 6.8); gap(12, -3.8, 4, 8, b); }
   spd = 9; W = 12; trail(road(30));
   L.finish = { x, y, z, h }; road(34, 0, { w: 14 });
 
