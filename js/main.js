@@ -5,6 +5,7 @@ import { Sim, R } from './sim.js';
 import { buildOpenForest, OpenSim } from './openforest.js';
 import { Input, SCHEMES } from './input.js';
 import { Audio } from './audio.js';
+import { handOver, startClock } from './clock.js';
 import { buildWorld, buildRider, Mesher, M, PAL } from './world.js';
 
 const $ = id => document.getElementById(id), touch = matchMedia('(pointer:coarse)').matches;
@@ -29,7 +30,7 @@ try { Object.assign(saved, JSON.parse(localStorage.getItem('uni.settings2') || '
 const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni.settings2', JSON.stringify(saved)); } catch {} };
 
 // ---- Scene
-const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance', stencil: false });
+const renderer = new THREE.WebGLRenderer({ canvas: handOver($('c')), antialias: true, powerPreference: 'high-performance', stencil: false });
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(60, 1, 0.2, 700);
 const LEVELS = { open: { name: 'Open forest', build: buildOpenForest, Sim: OpenSim }, trail: { name: 'Forest trail', build: buildLevel, Sim } };
 let level, world, sim, stage, levelId = 'open'; try { levelId = localStorage.getItem('uni.level') || levelId; } catch {} if (!LEVELS[levelId]) levelId = 'open';
@@ -40,12 +41,13 @@ function buildStage() {
 buildStage(); const rider = buildRider(world.mat, scene);
 const audio = new Audio(); audio.on = T.sound; const input = new Input($('touch'), T);
 
-let scale = 1, maxScale = 1;
+let scale = 1, maxScale = 1, resized = false;                 // resizing clears the canvas, so it waits for the next frame to draw over it
 function resize() {
+  resized = false;
   const w = innerWidth, h = innerHeight; maxScale = Math.min(devicePixelRatio || 1, 2); renderer.setPixelRatio(maxScale * scale); renderer.setSize(w, h, false);
   cam.aspect = w / h; cam.baseFov = w > h ? 56 : 78; cam.updateProjectionMatrix();
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize', () => { resized = true; }); resize();
 
 const coinGeo = new Mesher().geo(new THREE.CylinderGeometry(0.34, 0.34, 0.1, 12), PAL.coin, M(0, 0, 0, 1, 1, 1, Math.PI / 2)).geo(new THREE.BoxGeometry(0.1, 0.32, 0.13), '#e59a12').build();
 let coinMesh, coinT, stars, padAnim;                          // coinT: time since collected, for the pop
@@ -200,19 +202,38 @@ function update(dt) {
 }
 
 // ---- Frame timing. Resolution drops a little before the frame rate does.
-const gaps = new Float32Array(120); let gi = 0, work = 0, fpsT = 0, slowT = 0, bestGap = 99, tries = 0, seen = 0, report = {};
+const gaps = new Float32Array(120); let gi = 0, work = 0, fpsT = 0, slowT = 0, bestGap = 99, tries = 0, seen = 0, report = {}, ticker = null;
+// Frames the graphics chip has not finished yet. With two waiting, skip a refresh: queueing more would only add lag to the controls.
+const gl = renderer.getContext(), queue = []; let gpuSkips = 0;
+function gpuBusy(now) {
+  while (queue.length && (gl.getSyncParameter(queue[0].s, gl.SYNC_STATUS) === gl.SIGNALED || now - queue[0].t > 250)) gl.deleteSync(queue.shift().s);
+  return queue.length >= 2;
+}
+// What is holding the frame rate back, in words a tester can read off the phone.
+function limit(r) {
+  if (r.fps >= 114 || r.fps >= r.hz * 0.95 && r.hz > 100) return '';
+  if (r.work > r.target * 0.75) return 'game code is slow';
+  if (r.skips > 0.05) return 'graphics are slow';
+  if (!r.fast) return r.mid > 15.5 && r.mid < 18 ? 'Chrome page limit' : 'graphics are slow';
+  if (r.fps < r.hz * 0.9) return 'graphics are slow';
+  return r.hz < 100 ? 'screen is at ' + r.hz : 'uneven frames';
+}
 function measure(gap, w) {
-  gaps[gi = (gi + 1) % 120] = gap; seen++; work += (w - work) * 0.05; fpsT += gap; if (fpsT < 500 || seen < 60) return; fpsT = 0;
-  const n = Math.min(seen, 120), a = Array.from(gaps.slice(0, n)).sort((p, q) => p - q), avg = a.reduce((p, q) => p + q, 0) / n, mid = a[n >> 1], worst = a[n - 1]; bestGap = Math.min(bestGap, mid);
-  report = { fps: Math.round(1000 / avg), worst, mid, work }; $('fps').textContent = `${report.fps} fps, slowest ${worst.toFixed(0)} ms`;
-  if (state !== 'play' || seen < 240) return; const target = Math.max(8.4, Math.min(bestGap, 17));
-  if (avg > target * 1.12) slowT += 0.5; else slowT = 0;
-  if (slowT >= 1.5 && scale > 0.5 && tries < 5) { scale = Math.max(0.5, scale * 0.85); tries++; slowT = 0; seen = 0; resize(); }
+  gaps[gi = (gi + 1) % 120] = gap; seen++; work += (w - work) * 0.05; fpsT += gap; if (fpsT < 500 || seen < 60) return;
+  const n = Math.min(seen, 120), a = Array.from(gaps).filter((_, i) => (gi - i + 120) % 120 < n).sort((p, q) => p - q), avg = a.reduce((p, q) => p + q, 0) / n, mid = a[n >> 1], worst = a[n - 1]; bestGap = Math.min(bestGap, mid);
+  const fast = ticker.fast, target = fast ? ticker.period : Math.max(8.3, Math.min(bestGap, 17));
+  report = { fps: Math.round(1000 / avg), worst, mid, work, fast, target, hz: Math.round(1000 / target), skips: gpuSkips / (fpsT / target) }; report.limit = limit(report); fpsT = 0; gpuSkips = 0;
+  $('fps').textContent = `${report.fps} fps${fast ? ' of ' + report.hz : ''}, slowest ${worst.toFixed(0)} ms${report.limit && touch ? ', ' + report.limit : ''}`;
+  if (state !== 'play' || seen < 240) return;
+  if (avg > target * 1.06 && work < target * 0.75) slowT += 0.5; else slowT = 0;       // fewer pixels can't help when the game code is the slow part
+  if (slowT >= 1.5 && scale > 0.5 && tries < 5) { scale = Math.max(0.5, scale * 0.85); tries++; slowT = 0; seen = 0; resized = true; }
 }
 function frame(now) {
-  requestAnimationFrame(frame); const gap = last ? now - last : 8; last = now; const t0 = performance.now();
-  if (window.__hold) return;
-  update(Math.min(gap / 1000, 0.05)); renderer.render(scene, cam); measure(gap, performance.now() - t0);
+  if (window.__hold) return; const t0 = performance.now(); if (gpuBusy(t0)) { gpuSkips++; return; }
+  const gap = last ? Math.max(0, now - last) : 8; last = now; if (resized) resize();
+  update(Math.min(gap / 1000, 0.05)); renderer.render(scene, cam);
+  const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (s) queue.push({ s, t: t0 }); gl.flush();
+  measure(gap, performance.now() - t0);
 }
 
 // ---- Menus
@@ -241,8 +262,8 @@ function drawSchemes() {
 function drawTune() {
   drawSchemes(); $('sound').textContent = 'Sound: ' + (T.sound ? 'on' : 'off');
   $('sliders').replaceChildren(...SLIDERS.map(([k, name, a, b, step, unit]) => { const l = document.createElement('label'), s = document.createElement('span'), v = document.createElement('b'), i = document.createElement('input'); s.textContent = name; i.type = 'range'; i.id = 's-' + k; i.min = a; i.max = b; i.step = step; i.value = T[k]; const f = () => v.textContent = +(+i.value).toFixed(2) + (unit ? ' ' + unit : ''); f(); i.oninput = () => { save(k, +i.value); f(); }; l.append(s, v, i); return l; }));
-  const p = report.fps ? `Last ride: ${report.fps} fps, slowest frame ${report.worst.toFixed(1)} ms, game code uses ${report.work.toFixed(1)} ms of the 8.3 ms a frame has at 120. Resolution ${Math.round(scale * 100)}%, ${renderer.info.render.triangles.toLocaleString()} triangles, ${renderer.info.render.calls} draw calls.` : '';
-  $('perf').textContent = p + (report.mid > 14 && report.work < 6 ? ' The phone is only showing this page at 60. Check that Smooth Display is on in Android display settings and battery saver is off.' : '');
+  const p = report.fps ? `Last ride: ${report.fps} fps, slowest frame ${report.worst.toFixed(1)} ms, game code uses ${report.work.toFixed(1)} ms of the 8.3 ms a frame has at 120.${report.limit ? ' Held back by: ' + report.limit + '.' : ''} Resolution ${Math.round(scale * 100)}%, ${renderer.info.render.triangles.toLocaleString()} triangles, ${renderer.info.render.calls} draw calls.` : '';
+  $('perf').textContent = p;
 }
 $('keep').onclick = () => { sim.mode = 'ride'; play(); }; $('endMenu').onclick = $('toMenu').onclick = toMenu;
 $('gear').onclick = pause; $('close').onclick = play; $('again').onclick = () => { restart(); play(); }; $('restart').onclick = () => { restart(); play(); };
@@ -276,5 +297,5 @@ $('go').onclick = async () => {
   if (touch) try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
   await new Promise(r => setTimeout(r, touch ? 250 : 0)); input.center(); $('go').textContent = 'Ride'; play();
 };
-$('go').textContent = 'Getting ready'; drawSchemes(); drawLevels(); update(0.001); requestAnimationFrame(frame); initMotion();
-window.__game = { get sim() { return sim; }, get level() { return level; }, get world() { return world; }, setLevel, input, inp, T, update, render: () => renderer.render(scene, cam), info: renderer.info, play, pause, view, get state() { return state; } };
+$('go').textContent = 'Getting ready'; drawSchemes(); drawLevels(); update(0.001); ticker = startClock(frame); initMotion();
+window.__game = { get sim() { return sim; }, get level() { return level; }, get world() { return world; }, setLevel, input, inp, T, update, render: () => renderer.render(scene, cam), info: renderer.info, get report() { return { ...report, scale }; }, play, pause, view, get state() { return state; } };

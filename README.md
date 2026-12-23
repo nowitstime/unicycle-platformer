@@ -5,6 +5,7 @@ Play: https://nowitstime.github.io/unicycle-platformer/ (open in Chrome on a pho
 Plain JavaScript modules + Three.js 0.180 from a CDN. No build step.
 - `js/tuning.js` every feel number. `js/level.js` the course (pen: road, turn, gap, rock, pad, star). `js/sim.js` rules and physics at 240 steps/s, no graphics.
 - `js/input.js` control schemes (add new ones to SCHEMES). `js/world.js` meshes and colours. `js/audio.js` sounds. `js/main.js` loop, camera, menus.
+- `js/clock.js` decides when frames are drawn. Chrome on Android runs a page's main thread at 60 even on a 120 Hz screen, so a worker does the ticking and the canvas is handed over (OffscreenCanvas). Never draw from the page's own requestAnimationFrame: those frames are held to 60. Add `?clock=page` to the address to compare with the old way. The counter in the corner names what holds the frame rate back.
 - `npm test` rides the course with a scripted rider. Run it after changing the course or tuning.
 - Every push to `main` publishes the site through `.github/workflows/pages.yml`. `tools/build-site.mjs` prepares the files; run `node tools/build-site.mjs` to try it locally.
 - `js/openforest.js` the exploration level: map lists at the top (path, hills, water, flats), stars and jumps in buildOpenForest(), and its own rules (OpenSim: flags in any order, respawn near the fall). `LEVELS` in `js/main.js` lists the levels.
