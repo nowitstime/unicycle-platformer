@@ -10,3 +10,4 @@ Plain JavaScript modules + Three.js 0.180 from a CDN. No build step.
 - Every push to `main` publishes the site through `.github/workflows/pages.yml`. `tools/build-site.mjs` prepares the files; run `node tools/build-site.mjs` to try it locally.
 - `js/openforest.js` the exploration level: map lists at the top (path, hills, water, flats), stars and jumps in buildOpenForest(), and its own rules (OpenSim: flags in any order, respawn near the fall). `LEVELS` in `js/main.js` lists the levels.
 - `node test/open.mjs [star name]` rides to every star in the open forest. Run it after changing tuning or the map.
+- `js/bigtree.js` Big tree valley, the second exploration level, built for speed. Map lists at the top use [angle, distance from the tree, height]. `node test/bigtree.mjs [star name]` rides to every star.

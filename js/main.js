@@ -3,6 +3,7 @@ import { TUNE } from './tuning.js';
 import { buildLevel, landAt, along, topAt, piecesNear } from './level.js';
 import { Sim, R } from './sim.js';
 import { buildOpenForest, OpenSim } from './openforest.js';
+import { buildBigTree, BigTreeSim } from './bigtree.js';
 import { Input, SCHEMES } from './input.js';
 import { Audio } from './audio.js';
 import { handOver, startClock } from './clock.js';
@@ -36,7 +37,7 @@ const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni
 // ---- Scene
 const renderer = new THREE.WebGLRenderer({ canvas: handOver($('c')), antialias: true, powerPreference: 'high-performance', stencil: false });
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(60, 1, 0.2, 700);
-const LEVELS = { open: { name: 'Open forest', build: buildOpenForest, Sim: OpenSim }, trail: { name: 'Forest trail', build: buildLevel, Sim } };
+const LEVELS = { bigtree: { name: 'Big tree valley', build: buildBigTree, Sim: BigTreeSim }, open: { name: 'Open forest', build: buildOpenForest, Sim: OpenSim }, trail: { name: 'Forest trail', build: buildLevel, Sim } };
 let level, world, sim, stage, levelId = 'open'; try { levelId = localStorage.getItem('uni.level') || levelId; } catch {} if (!LEVELS[levelId]) levelId = 'open';
 function buildStage() {
   if (stage) { scene.remove(stage); stage.traverse(o => { o.geometry?.dispose(); if (o.isInstancedMesh) o.dispose(); }); }
