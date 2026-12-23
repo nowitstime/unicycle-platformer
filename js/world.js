@@ -55,10 +55,10 @@ export function buildWorld(L, scene) {
       if (stump) for (const [k, q] of [[0.7, PAL.log], [0.62, PAL.logEnd], [0.36, PAL.log], [0.28, PAL.logEnd]]) m.geo(new THREE.CircleGeometry(1, 18), q, M(p.x, p.y + 0.02 + (1 - k) * 0.03, p.z, p.r * k, p.r * k, 1, -Math.PI / 2));
       continue;
     }
-    const log = p.look === 'log', wood = p.look === 'wood', step = wood ? 0.9 : p.bumpy ? 1 : 2, n = Math.max(1, Math.ceil(p.len / step));
+    const stone = p.look === 'wall', log = p.look === 'log', wood = p.look === 'wood', step = wood ? 0.9 : p.bumpy ? 1 : 2, n = Math.max(1, Math.ceil(p.len / step));
     for (let i = 0; i < n; i++) {
       const u0 = p.len * i / n, u1 = p.len * (i + 1) / n, a = pointOn(p, u0, -p.hw), b = pointOn(p, u0, p.hw), c = pointOn(p, u1, p.hw), d = pointOn(p, u1, -p.hw), m = chunk(a[0], a[2]);
-      const band = Math.floor(i * step / (wood ? 0.9 : 2)) % 2, top = log ? PAL.log : wood ? (band ? PAL.woodA : PAL.woodB) : band ? PAL.dirtA : PAL.dirtB, side = log ? PAL.log : wood ? PAL.woodB : PAL.dirtSide;
+      const band = Math.floor(i * step / (wood ? 0.9 : 2)) % 2, top = stone ? '#f3e6c8' : log ? PAL.log : wood ? (band ? PAL.woodA : PAL.woodB) : band ? PAL.dirtA : PAL.dirtB, side = stone ? (band ? '#e8d3a4' : '#dcc18a') : log ? PAL.log : wood ? PAL.woodB : PAL.dirtSide;
       const low = q => [q[0], q[1] - (wood ? Math.max(0.2, q[1] - p.y + 0.4) : p.th), q[2]];
       if (log) {                                  // half-round trunk
         const ring = u => [-1, -0.6, 0, 0.6, 1, 0.7, 0, -0.7].map((w, k) => { const q = pointOn(p, u, w * p.hw); q[1] -= [0.45, 0.08, 0, 0.08, 0.45, 1.3, 1.6, 1.3][k]; return q; }), A = ring(u0), B = ring(u1);

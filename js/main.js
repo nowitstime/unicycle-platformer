@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TUNE } from './tuning.js';
-import { buildLevel, landAt } from './level.js';
+import { buildLevel, landAt, along, topAt, piecesNear } from './level.js';
 import { Sim, R } from './sim.js';
 import { Input, SCHEMES } from './input.js';
 import { Audio } from './audio.js';
@@ -13,13 +13,19 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), ease = (r, dt) => 1 - Ma
 const SLIDERS = [
   ['steerDeg', 'Steering: tilt needed', 10, 45, 1, 'deg'], ['fwdDeg', 'Forward: tilt needed', 8, 40, 1, 'deg'], ['dragPx', 'Forward: thumb travel', 30, 140, 5, 'px'],
   ['turnFast', 'Turning at speed', 0.6, 2.4, 0.05, ''], ['turnSlow', 'Turning when slow', 1.2, 4, 0.1, ''], ['wobble', 'Balance difficulty', 0, 3, 0.1, ''],
-  ['leanAccel', 'Acceleration', 8, 24, 0.5, ''], ['jump', 'Jump power', 6, 14, 0.25, ''], ['spin', 'Flip speed', 6, 16, 0.5, ''],
+  ['steadySpeed', 'Speed where you steady up', 2, 12, 0.5, 'm/s'],
+  ['leanAccel', 'Acceleration', 5, 24, 0.5, ''], ['drag', 'Coasting: drag', 0.01, 0.6, 0.01, ''], ['slopePull', 'Hill pull', 5, 35, 1, ''],
+  ['jump', 'Jump power', 6, 14, 0.25, ''], ['spin', 'Flip speed', 8, 22, 0.5, ''], ['flipLift', 'Flip lift', 0, 10, 0.5, ''],
+  ['wallJump', 'Wall bounce: height (0 = off)', 0, 14, 0.5, ''], ['wallKeep', 'Wall bounce: speed kept', 0.4, 1.3, 0.05, ''],
+  ['airPush', 'Air control: forward and back', 0, 20, 0.5, ''], ['airTurn', 'Air control: turning', 0, 2, 0.05, ''],
   ['camBack', 'Camera distance', 3.5, 12, 0.1, 'm'], ['camUp', 'Camera height', 1.2, 7, 0.1, 'm'], ['camSide', 'Camera over shoulder', -2, 2, 0.1, 'm'],
 ];
-const DEFAULTS = { ...TUNE, scheme: 'drag', dragPx: 70, sound: true };
+const DEFAULTS = { ...TUNE, scheme: 'tilt', dragPx: 70, sound: true };
 const T = { ...DEFAULTS }, saved = {};
-try { Object.assign(saved, JSON.parse(localStorage.getItem('uni.settings') || '{}')); for (const k in saved) if (k in T) T[k] = saved[k]; } catch {}
-const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni.settings', JSON.stringify(saved)); } catch {} };
+// Round one had different riding physics, so only its camera and tilt settings carry over.
+const oldSettings = () => { const o = JSON.parse(localStorage.getItem('uni.settings') || '{}'), r = {}; for (const k of ['steerDeg', 'fwdDeg', 'dragPx', 'camBack', 'camUp', 'camSide', 'sound']) if (k in o) r[k] = o[k]; return r; };
+try { Object.assign(saved, JSON.parse(localStorage.getItem('uni.settings2') || 'null') || oldSettings()); for (const k in saved) if (k in T) T[k] = saved[k]; } catch {}
+const save = (k, v) => { T[k] = v; saved[k] = v; try { localStorage.setItem('uni.settings2', JSON.stringify(saved)); } catch {} };
 
 // ---- Scene
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance', stencil: false });
@@ -64,13 +70,13 @@ function updateScarf(dt, t) {
 }
 
 // ---- State shared by the loop and the menus
-let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, squash = 0, squashV = 0, padAnim = level.pads.map(() => 0), hintT = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null;
+let state = 'menu', acc = 0, last = 0, clock = 0, combo = 0, comboT = 0, shake = 0, kick = 0, squash = 0, squashV = 0, padAnim = level.pads.map(() => 0), hintT = 0, hinted = new Set(), air = 0, lastSec = -1, crashInfo = null;
 const DT = 1 / 240, inp = { fwd: 0, steer: 0, hold: false, press: false }, prev = {}, cur = {}, view = { h: 0, x: 0, y: 0, z: 0, up: 0, look: 0, fov: 0, init: false };
 const snap = o => { o.x = sim.x; o.y = sim.y; o.z = sim.z; o.h = sim.h; o.lean = sim.lean; o.side = sim.side; o.roll = sim.roll; }; snap(prev); snap(cur);
 const buzz = ms => { if (touch) try { navigator.vibrate?.(ms); } catch {} };
 const pop = t => { const e = $('pop'); e.textContent = t; e.classList.remove('go'); void e.offsetWidth; e.classList.add('go'); };
 const hint = (t, s = 3.2) => { $('hint').textContent = t; $('hint').style.opacity = 1; hintT = s; };
-const OUCH = { fall: ['Timber!', 'Whoops!', 'Gravity wins'], wall: ['Bonk!', 'Solid!', 'Ouch!'], water: ['Splash!', 'Bath time'], bail: ['Upside down!', 'Bad landing'], drop: ['Bye!'] };
+const OUCH = { fall: ['Timber!', 'Whoops!', 'Gravity wins'], wall: ['Bonk!', 'Solid!', 'Ouch!'], water: ['Splash!', 'Bath time'], slide: ['Washed out!', 'Too sharp!'], bail: ['Upside down!', 'Bad landing'], drop: ['Bye!'] };
 
 function handle(e) {
   switch (e.type) {
@@ -78,10 +84,13 @@ function handle(e) {
     case 'land': {
       audio.land(e.impact); squashV = -Math.min(9, 1.5 + e.impact * 0.45); shake = Math.max(shake, Math.min(0.35, e.impact * 0.012)); if (e.impact > 9) buzz(18);
       burst(e.x, e.y - R, e.z, Math.min(14, 3 + e.impact * 0.6 | 0), [PAL.dirtA, '#f3e2c0'], 3, 2, 0.13, 0.5);
-      if (e.flips) { const n = ['', '', 'Double ', 'Triple ', 'Quad '][Math.min(4, e.flips)]; pop(n + (e.dir > 0 ? 'Front flip!' : 'Backflip!')); audio.flip(e.flips); buzz(40); burst(e.x, e.y + 1, e.z, 24, [PAL.star, PAL.flag, '#fff', '#59c3ff'], 6, 6, 0.14, 0.8); }
+      if (e.flips) { const n = ['', '', 'Double ', 'Triple ', 'Quad '][Math.min(4, e.flips)]; pop(n + (e.dir > 0 ? 'Front flip!' : 'Backflip!')); audio.flip(e.flips); buzz(40); kick = 2.5; burst(e.x, e.y + 1, e.z, 24, [PAL.star, PAL.flag, '#fff', '#59c3ff'], 6, 6, 0.14, 0.8); }
       else if (e.air > 1.5 && e.perfect) pop('Big air!'); break; }
     case 'coin': combo = comboT > 0 ? combo + 1 : 0; comboT = 1.3; audio.coin(combo); $('coins').textContent = sim.coins; { const p = level.coins[e.i]; coinT[e.i] = 0.001; burst(p[0], p[1], p[2], 4, [PAL.coin, '#fff6c0'], 2.5, 2.5, 0.09, 0.35); } break;
     case 'star': audio.star(); buzz(60); pop(sim.stars === level.stars.length ? 'Every star!' : 'Star!'); stars[e.i].visible = false; $('stars').children[e.i].classList.add('got'); { const p = level.stars[e.i]; burst(p[0], p[1], p[2], 34, [PAL.star, '#fff', '#ffb52e'], 7, 7, 0.17, 1); } break;
+    case 'touch': audio.land(4); squashV = -5; break;
+    case 'wall': audio.wall(); squashV = 8; kick = 2; shake = 0.08; buzz(25); pop('Wall kick!'); burst(e.x, e.y + 0.3, e.z, 16, ['#fff', PAL.rockTop, PAL.dirtA], 5, 3, 0.14, 0.5); break;
+    case 'flip': audio.whoosh(e.dir); kick = 1; buzz(12); burst(e.x, e.y + 0.6, e.z, 10, ['#fff', '#bfe9ff'], 4, 1.5, 0.1, 0.4); break;
     case 'spring': audio.spring(); squashV = 9; padAnim[level.pads.indexOf(e.p)] = 1; buzz(30); burst(e.x, e.y, e.z, 12, [PAL.cap, '#fff'], 5, 4, 0.14, 0.5); break;
     case 'save': pop('Saved it!'); break;
     case 'bonk': audio.land(6); shake = 0.12; break;
@@ -148,10 +157,15 @@ function update(dt) {
 
   // Camera: over the shoulder, quick to turn, gentle up and down.
   const V = view, menu = state === 'menu'; if (!V.init) { V.init = true; V.h = h; V.x = x; V.y = y; V.z = z; }
-  V.h += wrap(h - V.h) * ease(inAir ? 4 : 7, dt); V.x += (x - V.x) * ease(26, dt); V.z += (z - V.z) * ease(26, dt); V.y += (y - V.y) * ease(inAir && y > V.y ? 5 : 11, dt);
-  const fast = clamp(sim.v / 18, 0, 1), rise = clamp(hgt / 6, 0, 1); V.up += ((inAir ? rise * 1.6 : 0) - V.up) * ease(4, dt); V.look += ((sim.ground ? clamp(sim.slope, -0.6, 0.6) : -rise * 0.32) - V.look) * ease(4, dt); V.fov += (fast * 13 - V.fov) * ease(3, dt);
+  V.h += wrap(h - V.h) * ease(kick > 0.4 ? 9 : inAir ? 4 : 7, dt); V.x += (x - V.x) * ease(26, dt); V.z += (z - V.z) * ease(26, dt); V.y += (y - V.y) * ease(inAir && y > V.y ? 5 : 11, dt);
+  const fast = clamp(sim.v / 18, 0, 1), rise = clamp(hgt / 6, 0, 1); V.up += ((inAir ? rise * 1.6 : 0) - V.up) * ease(4, dt); V.look += ((sim.ground ? clamp(sim.slope, -0.6, 0.6) : -rise * 0.32) - V.look) * ease(4, dt); kick *= Math.exp(-3.5 * dt); V.fov += (fast * 13 + (sim.tuck ? 7 : 0) + kick * 3 - V.fov) * ease(6, dt);
   const ang = menu ? V.h + 2.45 + Math.sin(clock * 0.25) * 0.25 : V.h, cx = Math.cos(ang), cz = Math.sin(ang), back = menu ? 4.6 : T.camBack + fast * 1.2, up = menu ? 1.5 : T.camUp + V.up, sd = menu ? (innerWidth > innerHeight ? -1.7 : 0) : T.camSide; shake *= Math.exp(-7 * dt);
-  const px = V.x - cx * back - cz * sd, pz = V.z - cz * back + cx * sd; let py = V.y + up; py = Math.max(py, landAt(level.land, px, pz) + 1);
+  let px = V.x - cx * back - cz * sd, pz = V.z - cz * back + cx * sd; let py = V.y + up; py = Math.max(py, landAt(level.land, px, pz) + 1);
+  // Never let a wall come between the camera and the rider.
+  let room = 1; if (!menu) for (let k = 2; k <= 10 && room === 1; k++) { const f = k / 10, ax = V.x + (px - V.x) * f, ay = V.y + 1 + (py - V.y - 1) * f, az = V.z + (pz - V.z) * f;
+    for (const p of piecesNear(level, ax, az)) { if (p.look === 'tree') continue; const u = along(p, ax, az); if (u < 0) continue; const t = topAt(p, u); if (t > ay - 0.2 && t - p.th < ay) { room = Math.max(0.2, (k - 1.5) / 10); break; } } }
+  V.room = V.room === undefined || room < V.room ? room : V.room + (room - V.room) * ease(3, dt);
+  if (V.room < 0.999) { px = V.x + (px - V.x) * V.room; pz = V.z + (pz - V.z) * V.room; py = V.y + 1.4 + (py - V.y - 1.4) * V.room; }
   cam.position.set(px + (Math.random() - 0.5) * shake, py + (Math.random() - 0.5) * shake, pz);
   look.set(V.x + cx * 5 - cz * sd * 0.6, V.y + (menu ? 0.4 : 1.1 + V.look * 5), V.z + cz * 5 + cx * sd * 0.6); cam.up.set(0, 1, 0); cam.lookAt(look); if (!menu) cam.rotateZ(-side * 0.1);
   const fov = cam.baseFov + (menu ? -14 : V.fov); if (Math.abs(fov - cam.fov) > 0.02) { cam.fov = fov; cam.updateProjectionMatrix(); }
@@ -196,7 +210,7 @@ function showEnd() {
 }
 function pause() { if (state !== 'play' || sim.mode === 'done') return; state = 'tune'; audio.ride(0, false); drawTune(); show('tune'); }
 function drawSchemes() {
-  for (const id of ['schemeA', 'schemeB']) $(id).replaceChildren(...['drag', 'tilt'].map(k => { const b = document.createElement('button'); b.textContent = SCHEMES[k].name; b.className = T.scheme === k ? 'on' : ''; b.onclick = () => { save('scheme', k); drawSchemes(); }; return b; }));
+  for (const id of ['schemeA', 'schemeB']) $(id).replaceChildren(...['tilt', 'drag'].map(k => { const b = document.createElement('button'); b.textContent = SCHEMES[k].name; b.className = T.scheme === k ? 'on' : ''; b.onclick = () => { save('scheme', k); drawSchemes(); }; return b; }));
   const s = canTilt ? T.scheme : 'thumb'; $('help').replaceChildren(...SCHEMES[s].help.map(t => { const l = document.createElement('li'); l.textContent = t; return l; })); $('schemeA').hidden = !canTilt;
 }
 function drawTune() {
@@ -209,7 +223,7 @@ $('gear').onclick = pause; $('close').onclick = play; $('again').onclick = () =>
 $('recenter').onclick = () => { input.center(); $('recenter').textContent = 'Tilt center set'; setTimeout(() => $('recenter').textContent = 'Reset tilt center', 1200); };
 $('respawn').onclick = () => { sim.mode = 'ride'; sim.place(level.checks[sim.check], 3.5); crashInfo = null; view.init = false; snap(prev); snap(cur); play(); };
 $('sound').onclick = () => { save('sound', !T.sound); audio.mute(!T.sound); $('sound').textContent = 'Sound: ' + (T.sound ? 'on' : 'off'); };
-$('defaults').onclick = () => { for (const k in saved) delete saved[k]; Object.assign(T, DEFAULTS); try { localStorage.removeItem('uni.settings'); } catch {} drawTune(); };
+$('defaults').onclick = () => { for (const k in saved) delete saved[k]; Object.assign(T, DEFAULTS); try { localStorage.removeItem('uni.settings'); localStorage.removeItem('uni.settings2'); } catch {} drawTune(); };
 $('copy').onclick = async () => { const t = JSON.stringify(Object.fromEntries(Object.entries(T).filter(([k]) => T[k] !== DEFAULTS[k]))); try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copied'; } catch { $('perf').textContent = t; } setTimeout(() => $('copy').textContent = 'Copy settings', 1200); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 addEventListener('keydown', e => { if (e.code === 'Escape') state === 'play' ? pause() : state === 'tune' && play(); });

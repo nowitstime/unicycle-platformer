@@ -6,7 +6,7 @@ const L = buildLevel(), DT = 1 / 240, clamp = v => Math.max(-1, Math.min(1, v)),
 console.log('route', L.route.length, 'm, pieces', L.pieces.length, 'coins', L.coins.length);
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 export function bot(sim, o = {}) {
-  let i = 0, hold = 0;
+  let i = 0, hold = 0, ease = 0;
   return () => {
     if (o.reset) { i = 0; }
     let bd = 1e9, bi = i; const from = sim.mode === 'crash' ? 0 : Math.max(0, i - 3), to = sim.mode === 'crash' || !i ? L.route.length : i + 25;
@@ -19,7 +19,7 @@ export function bot(sim, o = {}) {
     }
     hold -= DT;
     const tgt = o.target && o.target(sim), q = tgt || ahead, spd = (o.speed || 1) * L.route[i].spd;
-    return { fwd: sim.ground ? clamp((spd - sim.v) * 0.5) : 0.2, steer: clamp(wrap(Math.atan2(q[2] - sim.z, q[0] - sim.x) - sim.h) * 2.2), hold: hold > 0, press };
+    return { fwd: sim.ground ? (ease += (Math.max(-0.7, Math.min(0.9, (spd - sim.v) * 0.7 + 0.15)) * Math.min(1, 0.45 + sim.v * 0.12) - ease) * 0.04) - (Math.abs(sim.lean) > 0.6 ? Math.sign(sim.lean) * 0.7 : 0) : 0.1, steer: clamp(wrap(Math.atan2(q[2] - sim.z, q[0] - sim.x) - sim.h) * 2.2), hold: hold > 0, press };
   };
 }
 if (process.argv[1].endsWith('bot.mjs')) {

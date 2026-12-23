@@ -73,6 +73,9 @@ export function buildLevel() {
   check(); W = 9; spd = 7;
   hint(1.5, 'Tilt forward to roll'); hint(17, 'Tilt left and right to steer');
   trail(road(34), t => 2.4 * Math.sin(t * 7), 2.2, 10);
+  // Practice wall for wall bounces, beside the trail and angled so you can hit it at a slant.
+  { const a = h + 0.95, q = at(-9, 8, 5.5); add({ kind: 'line', x: q[0], y: q[1], z: q[2], h: a, cos: Math.cos(a), sin: Math.sin(a), len: 12, hw: 0.6, f: flatF, look: 'wall', th: 9 });
+    hint(-19, 'Jump at the stone wall, tap as you hit it'); }
   trail(turn(70, 22, 1.5), 0);
   trail(road(26, 0, { f: t => 1.3 * (1 - Math.cos(TAU * 2 * t)) / 2 }), 0);
 
@@ -83,6 +86,7 @@ export function buildLevel() {
   coin(14, -2.7, 2); coin(22, 2.7, 2.2); coin(30, -2.5, 2);
   road(38, 0, { jump: 1 }); gap(3.5, 0, 1.3, 4);
   trail(road(15, 0, { jump: 1 })); gap(4.5, 0.4, 1.4, 5);
+  hint(3, 'Tap again in the air to flip');
   trail(road(12)); trail(turn(-80, 18, 1));
 
   // 3. First ramp. Star one: boulders off to the left.
@@ -125,7 +129,7 @@ export function buildLevel() {
 
   // 8. The big one. Star three hangs above the arc.
   check(); spd = 16; W = 9;
-  hint(2, 'Full send! Hold in the air and tilt to flip');
+  hint(2, 'Full send! Flip off the ramp');
   trail(road(50, -12)); road(5); { const b = y; trail(road(14, 3.8, { f: kickF, look: 'wood', w: 6, jump: 1.2 }));
   star(9, 0, 6.6); gap(15, -3.8, 4, 9, b); }
   spd = 9; W = 12; trail(road(30));
@@ -178,6 +182,7 @@ function plantTrees(L) {
     const x = g.x0 + r() * g.nx * CELL, z = g.z0 + r() * g.nz * CELL, k = Math.round((z - g.z0) / CELL) * (g.nx + 1) + Math.round((x - g.x0) / CELL), e = g.D[k];
     if (!(e > 2.6 && e < 34) || r() > 0.35 + e / 40) continue;
     if (L.rivers.some(q => Math.abs((x - q.x) * q.cos + (z - q.z) * q.sin) < q.half + 2.5 && Math.hypot(x - q.x, z - q.z) < q.span + 6)) continue;
+    if (L.pieces.some(p => p.look === 'wall' && Math.hypot(p.x + p.cos * p.len / 2 - x, p.z + p.sin * p.len / 2 - z) < p.len / 2 + 9)) continue;
     if (L.pieces.some(p => p.kind === 'disc' && Math.hypot(p.x - x, p.z - z) < p.r + 5)) continue;
     if (L.trees.some(t => Math.hypot(t.x - x, t.z - z) < 2.8)) continue;
     const s = 0.8 + r() * 0.7, y = landAt(g, x, z); L.trees.push({ x, y, z, s, kind: r() < 0.72 ? 'pine' : 'round', turn: r() * 6 });
