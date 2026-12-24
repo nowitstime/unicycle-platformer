@@ -1,1 +1,1 @@
-{ "name": "flightless", "private": true, "type": "module", "scripts": { "test": "node test/taps.mjs && node test/bot.mjs && node test/open.mjs && node test/bigtree.mjs && node test/canyon.mjs", "start": "npx http-server -p 8080 -c-1 ." } }
+{ "name": "flightless", "private": true, "type": "module", "scripts": { "test": "node test/taps.mjs && node test/bot.mjs && node test/open.mjs && node test/bigtree.mjs && node test/canyon.mjs && node new/test/ride.mjs", "start": "npx http-server -p 8080 -c-1 ." } }

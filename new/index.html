@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Unicycle: two toys</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script>
+</head>
+<body data-toy="snow">
+<canvas id="c"></canvas>
+<div id="touch"></div>
+<div id="hud">
+  <button id="gear">Pause</button>
+  <div id="run"><b id="dist">0</b><span id="best"></span></div>
+  <button id="swap">Swap</button>
+</div>
+<div id="hint" role="status"></div><div id="pop"></div>
+<div id="speed"><b id="mps">0</b><span>m/s</span></div>
+<div id="fps">-- fps</div>
+<section id="menu" class="sheet">
+  <h1>Which one is fun?</h1>
+  <button class="card" id="snow" disabled><b>Carve</b><span>Tilt the phone from side to side. Lean deep, then swing across to shoot forward. Tap to jump.</span></button>
+  <button class="card" id="dunes" disabled><b>Dunes</b><span>Hold a finger down on the way downhill. Let go to fly. Tilt to steer.</span></button>
+  <p id="note">Loading</p>
+</section>
+<section id="tune" class="sheet" hidden>
+  <header><h2>Paused</h2><button id="close" class="big">Ride</button></header>
+  <p id="score"></p>
+  <div class="row"><button id="center">Reset tilt center</button><button id="flipSteer">Reverse steering</button><button id="sound">Sound: on</button><button id="toMenu">Pick a toy</button></div>
+  <div id="sliders"></div>
+  <div class="row"><button id="copy">Copy settings</button><button id="defaults">Default settings</button></div>
+  <p id="perf"></p>
+</section>
+<script>addEventListener('error', e => { if (!window.__toy && e.target.tagName !== 'LINK') document.getElementById('note').textContent = 'The game did not load: ' + (e.message || 'could not fetch ' + (e.target.src || 'a file')) + '. Send this to Claude.'; }, true);</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

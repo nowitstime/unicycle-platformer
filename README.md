@@ -12,3 +12,9 @@ Plain JavaScript modules + Three.js 0.180 from a CDN. No build step.
 - `node test/open.mjs [star name]` rides to every star in the open forest. Run it after changing tuning or the map.
 - `js/bigtree.js` Big tree valley, the second exploration level, built for speed. Map lists at the top use [angle, distance from the tree, height]. `node test/bigtree.mjs [star name]` rides to every star.
 - `js/canyon.js` Echo canyon, the third level. A pale slab always means "bounce here" and is used for nothing else, and each move has a place only it is good for. Every flag is a run-up with its own speed: falling or tapping Retry goes back there (`retry()` in CanyonSim). The map lists are at the top. `node test/canyon.mjs [star name] [trace]` rides every line, and also checks that the wrong move misses, that nobody gets up the mesa's sides, and that Retry returns to the line just missed.
+
+## Two toys (`new/`)
+Play: https://nowitstime.github.io/unicycle-platformer/new/. A fresh start on what is fun: no levels, one core idea each, compared by feel. The first game is untouched; `new/` only borrows its clock, tilt input, sounds and rider from `js/`.
+- `new/js/sim.js` the riding rules of both. Carve: leaning winds you up, swinging to the other side releases it as speed, a tap spends it on height, and a lean held too long (or too slow) throws you. Dunes: hold to be heavy, let go to be light, land on downslopes. Tilting forward does nothing.
+- `new/js/land.js` the endless land as a height function, plus trees, rocks and coins. `new/js/view.js` draws it. `new/js/tuning.js` every feel number.
+- `node new/test/ride.mjs` checks with scripted riders that skill beats laziness. It can't tell whether it is fun.
