@@ -1,391 +1,164 @@
-// All game rules and physics. No graphics in here, so it can be tested on its own.
-import { along, topAt, landAt, piecesNear } from './level.js';
-export const R = 0.42;            // wheel radius
-const STEP = 0.32;                // bumps lower than this are not even felt
-const LAND = { look: 'grass', land: true };
-const TAU = Math.PI * 2;
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const mix = (a, b, t) => a + (b - a) * t;
+// The riding rules. No graphics, so scripted riders can test them.
+// Input each step: steer and fwd (-1..1, from tilt), hold (finger down), press (true once per tap).
+import { height, near, topOf, inside, clamp, mix, smooth, stars, coins, flags, gems, WATER, RING } from './level.js';
+export const R = 0.42;
+const STEP = 0.55, { cos, sin, hypot, abs, sign, PI } = Math;
 
 export class Sim {
-  constructor(level, tune) { this.level = level; this.T = tune; this.reset(); }
+  constructor(tune, saved = {}) { this.T = tune; this.events = []; this.clock = 0; this.starGot = new Set(saved.stars); this.coinGot = new Set(saved.coins); this.gemGot = new Set(saved.gems); this.best = saved.best || {}; this.falls = 0; this.top = 0; this.fails = {}; this.run = { t: PI, v: 0, awake: false }; this.flag = flags[0]; this.toFlag(); }
+  emit(type, d) { this.events.push({ type, ...d }); }
+  put(x, z, h, v, y = null) {
+    Object.assign(this, { mode: 'ride', x, z, h, v, lean: 0, leanV: 0, shaken: 0, risk: 0, charge: 0, side: 0, full: false, push: 0, vy: 0, ground: true, air: 0, buffer: 0, coyote: 0, held: 0, landT: 9, hops: 0, flip: null, flipped: false, wall: null, loan: 0, safe: 1.2, crashT: 0, trail: [], trailT: 0, saveT: 0 });
+    this.y = this.ground_(x, z, y === null ? 99 : y + 1); this.vx = v * cos(h); this.vz = v * sin(h); this.slopes();
+  }
+  toFlag() { const f = this.flag; if (f.id === 'runaway') this.wakeRunner(f); this.put(f.x, f.z, f.h, f.v); this.emit('up', { flag: true }); }
+  wakeRunner(f) { this.run.t = Math.atan2(f.z, f.x) + 0.42; this.run.v = 12; this.run.awake = true; }
+  // Tap Retry: back to the run-up of whatever you were last trying.
+  retry() { this.fail(); this.toFlag(); }
+  fail() { const f = this.flag; if (this.starGot.has(f.id)) return; const n = this.fails[f.id] = (this.fails[f.id] || 0) + 1; if (n % 3 === 2) this.emit('tip', { text: f.tip }); }
 
-  reset() {
-    Object.assign(this, {
-      time: 0, falls: 0, flips: 0, coins: 0, stars: 0, mode: 'ride', started: false, check: 0, clock: 0, events: [], roll: 0,
-      coinGot: new Uint8Array(this.level.coins.length), starGot: new Uint8Array(this.level.stars.length),
-    });
-    this.place(this.level.checks[0], 0);
+  // Highest ground at or below y (plus a step), with how it leans in this.gx, this.gz.
+  ground_(x, z, y) { let b = height(x, z); this.on = null; for (const o of near(x, z)) if (o.l && inside(o, x, z)) { const t = topOf(o, x, z); if (t > b && t <= y + STEP) { b = t; this.on = o; } } return b; }
+  slopes() {
+    const o = this.on; if (o) { const k = (o.y1 - o.y0) / (2 * o.l); this.gx = k * o.c; this.gz = k * o.s; } else { const e = 0.4; this.gx = (height(this.x + e, this.z) - height(this.x - e, this.z)) / (2 * e); this.gz = (height(this.x, this.z + e) - height(this.x, this.z - e)) / (2 * e); }
+    const c = cos(this.h), s = sin(this.h); this.sl = this.gx * c + this.gz * s; this.cross = -this.gx * s + this.gz * c;
   }
-  place(c, v) {
-    Object.assign(this, {
-      x: c.x, y: c.y + R, z: c.z, h: c.h, v, vx: v * Math.cos(c.h), vz: v * Math.sin(c.h), vy: 0,
-      lean: 0, spin: 0, side: 0, ground: null, slope: 0, floor: c.y, coyote: 0, buffer: 0, held: 0,
-      jumping: false, tuck: false, flipTo: null, lifted: false, sideV: 0, landT: 9, hops: 0, wallTap: 0, cling: null, brush: null, grazeT: 0, bonkT: 0, sy: c.y + R, loan: 0, flow: 0, flowT: 0, airTime: 0, safe: v ? 1.8 : 0, danger: false, crashT: 0, padT: 0,
-    });
-    this.ground = this.under(c.x, c.z, c.y + 0.5);
-  }
-  emit(type, d = {}) { this.events.push({ type, x: this.x, y: this.y, z: this.z, ...d }); }
-
-  // What is underfoot: the highest piece, or the land itself, at or below y. Its height is left in this.hit.
-  under(x, z, y) {
-    let best = null, by = landAt(this.level.land, x, z);
-    if (by <= y) best = LAND; else by = -1e9;
-    for (const p of piecesNear(this.level, x, z)) {
-      const u = along(p, x, z); if (u < 0) continue;
-      const t = topAt(p, u); if (t <= y && t > by) { by = t; best = p; }
-    }
-    this.hit = by; return best;
-  }
-  // Something whose side is in the way at wheel height b.
-  blocked(x, z, b, step) {
-    for (const p of piecesNear(this.level, x, z)) {
-      const u = along(p, x, z); if (u < 0) continue;
-      const t = topAt(p, u); if (t > b + step && t - p.th < b + 1.7) { this.hit = t; return p; }
-    }
-    const t = landAt(this.level.land, x, z);
-    if (t > b + step) { this.hit = t; return LAND; }
-    return null;
-  }
-  // Which way a wall faces (flat, pointing out of it), seen from x,z.
-  wallNormal(p, x, z) {
-    let nx, nz;
-    if (p.land) { const g = this.level.land, e = 0.6; nx = landAt(g, x - e, z) - landAt(g, x + e, z); nz = landAt(g, x, z - e) - landAt(g, x, z + e); }
-    else if (p.kind === 'line') {
-      const dx = x - p.x, dz = z - p.z, u = dx * p.cos + dz * p.sin, w = -dx * p.sin + dz * p.cos, out = Math.max(-u, u - p.len);
-      if (out > Math.abs(w) - p.hw) { const s = u < p.len / 2 ? -1 : 1; nx = p.cos * s; nz = p.sin * s; } else { const s = w < 0 ? -1 : 1; nx = -p.sin * s; nz = p.cos * s; }
-    } else { const cx = p.kind === 'disc' ? p.x : p.cx, cz = p.kind === 'disc' ? p.z : p.cz, s = p.kind === 'disc' || Math.hypot(x - cx, z - cz) > p.r ? 1 : -1; nx = (x - cx) * s; nz = (z - cz) * s; }
-    const l = Math.hypot(nx, nz) || 1; return [nx / l, nz / l];
-  }
-  // What this flight meets first within t seconds, if it leaves now at vertical speed vy: { wall } or { land }, in seconds, or neither.
-  // Follows the ground along the way, so a rising slope counts as a landing and not as a wall.
-  ahead(t, vy = this.vy) {
-    const n = Math.ceil(t / 0.02), d = Math.hypot(this.vx, this.vz) * 0.02, pb = this.y - R; let g = this.under(this.x, this.z, pb + 0.1) ? this.hit : -1e9;
-    for (let k = 1; k <= n; k++) {
-      const q = k * 0.02, x = this.x + this.vx * q, z = this.z + this.vz * q, b = pb + vy * q - 12 * q * q;
-      g = this.under(x, z, Math.max(g + 0.3 + d * 1.2, b + 0.1)) ? this.hit : -1e9;
-      if (g >= b) return { land: q };
-      if (this.blocked(x, z, b, 1)) return { wall: q };
-    }
-    return {};
-  }
-  wallKick(n) {
-    const T = this.T, into = Math.min(0, this.vx * n[0] + this.vz * n[1]);
-    let vx = (this.vx - 2 * into * n[0]) * T.wallKeep, vz = (this.vz - 2 * into * n[1]) * T.wallKeep;
-    const off = vx * n[0] + vz * n[1]; if (off < 4) { vx += n[0] * (4 - off); vz += n[1] * (4 - off); }   // always clear of the wall
-    const sp = Math.hypot(vx, vz), k = Math.max(1, T.wallMin / sp); this.vx = vx * k; this.vz = vz * k; this.v = sp * k;
-    this.h = Math.atan2(this.vz, this.vx); this.vy = T.wallJump; this.airTime = 0; this.jumping = true; this.held = 0.0001;
-    this.wallTap = 0; this.buffer = 0; this.landT = 9; this.cling = null; this.loan = 0; this.flipTo = null; this.lifted = false; this.side = -this.side;
-    this.brush = null; this.emit('wall', { nx: n[0], nz: n[1] });
-  }
-  // Can you roll straight on for this many metres? Decides how fast you may come back after a fall.
-  clearAhead(len) {
-    const c = Math.cos(this.h), s = Math.sin(this.h); let y = this.y - R;
-    for (let d = 1; d <= len; d++) {
-      const x = this.x + c * d, z = this.z + s * d; if (this.blocked(x, z, y + 0.3, 0.7) || !this.under(x, z, y + 1) || this.hit < y - 0.8) return false;
-      y = this.hit; for (const r of this.level.rivers) { const dx = x - r.x, dz = z - r.z; if (y < r.y && Math.abs(dx * r.cos + dz * r.sin) < r.half + 2 && Math.abs(dz * r.cos - dx * r.sin) < r.span) return false; }
-    }
-    return true;
-  }
-  // Where this flight comes down if nothing changes, and how the ground slopes there. For the landing ring.
-  landing(fwd, hold) {
-    const q = 0.04; let x = this.x, z = this.z, b = this.y - R, vy = this.vy, t = this.airTime;
-    for (let k = 0; k < 70; k++) {
-      const pb = b; vy = Math.max(vy - this.gravity(vy, fwd, hold, t) * q, -32); t += q; b += vy * q; x += this.vx * q; z += this.vz * q;
-      if (this.under(x, z, pb + 0.1 + (vy < 0 ? 0.5 : 0)) && b <= this.hit) { const y = this.hit, c = Math.cos(this.h), s = Math.sin(this.h); return { x, y, z, slope: this.slopeAt(x, z, y, c, s), t: k * q }; }
+  // Something solid at this spot whose side you would hit at height y: { o, nx, nz } or null.
+  side_(x, z, y) {
+    for (const o of near(x, z)) {
+      if (o.rad) { const dx = x - o.x, dz = z - o.z, d = hypot(dx, dz) || 1; if (d < o.rad + 0.3 && y < o.y + 7 * o.s) return { o, nx: dx / d, nz: dz / d, out: o.rad + 0.3 - d }; continue; }
+      if (!inside(o, x, z, 0.3)) continue; const t = topOf(o, x, z); if (t <= y + STEP || t - o.deep > y + 1.6) continue;
+      const dx = x - o.x, dz = z - o.z, u = dx * o.c + dz * o.s, w = -dx * o.s + dz * o.c, pu = o.l + 0.3 - abs(u), pw = o.w + 0.3 - abs(w);
+      return pu < pw ? { o, nx: o.c * sign(u), nz: o.s * sign(u), out: pu, top: t } : { o, nx: -o.s * sign(w), nz: o.c * sign(w), out: pw, top: t };
     }
     return null;
   }
-  inWater() {
-    for (const r of this.level.rivers) if (this.y - R < r.y - 0.15) {
-      const dx = this.x - r.x, dz = this.z - r.z;
-      if (Math.abs(dx * r.cos + dz * r.sin) < r.half + 2 && Math.abs(dz * r.cos - dx * r.sin) < r.span) return true;
-    }
-    return false;
-  }
-  // Measured over a longer stretch when fast, so small dents don't rattle you.
-  slopeAt(x, z, y, c, s) {
-    const e = 0.35 + Math.min(1, Math.abs(this.v) * 0.04), a = this.under(x + c * e, z + s * e, y + 0.6) && this.hit > y - 0.5 - e ? this.hit : NaN;
-    const b = this.under(x - c * e, z - s * e, y + 0.6) && this.hit > y - 0.5 - e ? this.hit : NaN;
-    if (a === a && b === b) return (a - b) / (2 * e);
-    return a === a ? (a - y) / e : b === b ? (y - b) / e : 0;
-  }
 
-  // input: { fwd: -1..1, steer: -1..1, hold: bool, press: bool (true for one step) }
-  step(input, dt) {
-    this.clock += dt;
-    const T = this.T;
-    if (this.mode === 'crash') {
-      this.crashT += dt;
-      if (this.crashT > 1.1 || (input.press && this.crashT > 0.35)) {
-        this.mode = 'ride'; this.place(this.level.checks[this.check], 3.5); const v = this.clearAhead(18) ? T.respawnSpeed : 3.5; this.v = v; this.vx = v * Math.cos(this.h); this.vz = v * Math.sin(this.h); this.emit('respawn');
-      }
-      return;
-    }
-    let fwd = clamp(input.fwd, -1, 1), steer = clamp(input.steer, -1, 1), hold = input.hold;
-    if (this.mode === 'done') { fwd = this.v > 1.5 ? -0.4 : 0.1; steer = 0; hold = false; this.safe = 1; }
-    else {
-      if (!this.started && (Math.abs(fwd) > 0.2 || input.press)) this.started = true;
-      if (this.started) this.time += dt;
-      if (input.press) this.buffer = T.buffer;
-    }
-    this.buffer -= dt; this.safe -= dt; this.padT -= dt; this.grazeT -= dt; this.bonkT -= dt; if ((this.flowT -= dt) < 0) this.flow = 0;
-    this.held = hold ? this.held + dt : 0;
+  step(i, dt) {
+    const T = this.T; this.clock += dt; this.runner(dt);
+    if (this.mode === 'crash') { this.crashT += dt; this.v *= Math.exp(-3 * dt); const x = this.x + cos(this.h) * this.v * dt, z = this.z + sin(this.h) * this.v * dt; if (!this.side_(x, z, this.y)) { this.x = x; this.z = z; } this.y = Math.max(this.wet ? WATER - 1 : -9, this.ground_(this.x, this.z, this.y)); if (this.crashT > 0.85 || i.press && this.crashT > 0.25) this.back(); return; }
+    let steer = clamp(i.steer, -1, 1); const fwd = clamp(i.fwd, -1, 1); this.fwd = fwd; this.safe -= dt; this.saveT -= dt;
+    this.buffer = i.press ? 0.15 : this.buffer - dt; this.held = i.hold ? this.held + dt : 0;
 
-    const quick = clamp(Math.abs(this.v) / 13, 0, 1);
-    const rate = steer * mix(T.turnSlow, T.turnFast, quick) * Math.min(1, (16 / Math.max(1, Math.abs(this.v))) ** 0.6) * (this.ground ? 1 : T.airTurn);
-    this.h += rate * dt;
-    // Sideways balance: you bank into turns, sway when slow, and wash out if you yank a fast turn.
-    const wob = this.safe > 0 || !this.started ? 0 : T.wobble, slow = 1 - quick;
-    const bank = 0.85 * Math.tanh(rate * (2 + Math.abs(this.v)) * 0.053) + (this.ground ? wob * slow * slow * 0.09 * Math.sin(this.clock * 1.9 + Math.sin(this.clock * 0.7) * 2) : 0);
-    this.sideV += (75 * (bank - this.side) - (13 - 3 * Math.min(1.5, wob) * quick) * this.sideV) * dt;
-    this.side += this.sideV * dt;
-    if (Math.abs(this.side) > 1.08) { if (this.ground && wob) return this.crash('slide'); this.side = Math.sign(this.side) * 1.08; this.sideV = 0; }
+    // BALANCE. The rider's lean chases the phone. Speed makes that firm. Going slow or taking a knock makes it loose and swaying,
+    // and leaning hard while it sways tips you over. Straighten up and you save it.
+    const slow = this.ground && this.safe < 0 ? 1 - smooth(1.2, T.steady, this.v) : 0, loose = clamp(Math.max(this.shaken, slow) * T.wobble, 0, 1.2), k = 200 * (1 - 0.72 * Math.min(1, loose)), sway = loose * (30 * sin(this.clock * 6.3) + 14 * sin(this.clock * 10.1 + 1));
+    this.leanV += (k * (steer - this.lean) - (24 - 13 * Math.min(1, loose)) * this.leanV + sway + (slow * 110 + this.shaken * 55) * T.wobble * this.lean) * dt; this.lean += this.leanV * dt;
+    if (this.shaken > 0) { this.shaken = Math.max(0, this.shaken - dt * 0.75); if (this.shaken < 0.12 && this.saveT > 0) { this.saveT = 0; this.emit('save'); } }
+    if (abs(this.lean) > 1.38) { if (this.ground && this.safe < 0 && T.wobble > 0) return this.crash(slow > 0.5 ? 'slow' : 'tip'); this.lean = sign(this.lean) * 1.38; this.leanV = 0; }
+    steer = clamp(this.lean, -1.1, 1.1);
 
-    if (this.ground) this.stepGround(fwd, dt); else this.stepAir(fwd, rate, hold, dt);
-    if (this.mode === 'crash') return;
-    if (this.inWater()) return this.crash('water');
-    this.roll += this.v * dt / R;
-    // sy is the height to draw: it follows y but soaks up steps and kinks, like a tyre and bent knees would.
-    this.sy += this.vy * dt; this.sy += clamp(this.y - this.sy, -1.7, 1.7) * (1 - Math.exp(-(this.ground ? 20 : 26) * dt));
+    this.h += steer * T.turn / (1 + this.v / 22) * (this.ground ? smooth(0, 3, this.v) : 0.55) * dt;
+    if (this.push > 0) { const p = Math.min(this.push, (this.push * 7 + 2) * dt); this.push -= p; this.v += p; }
+    if (this.ground) this.roll(steer, fwd, dt); else this.fly(fwd, i.hold, dt);
+    if (this.mode !== 'ride') return;
+    this.v = Math.min(this.v, T.maxSpeed); this.top = Math.max(this.top, this.v);
+    if (this.y < WATER - 0.25 && hypot(this.x, this.z) < 60) { this.wet = true; return this.crash('water'); }
     this.collect();
   }
 
-  stepGround(fwd, dt) {
-    const T = this.T, c = Math.cos(this.h), s = Math.sin(this.h);
-    // Balance. Slow = tippy, fast = steady.
-    let st = clamp((this.v - 0.8) / (T.steadySpeed - 0.8), 0, 1); st = st * st * (3 - 2 * st);
-    const kp = mix(9, 28, st), kd = mix(3.6, 5.8, st), w = this.safe > 0 ? 0 : T.wobble;
-    const noise = Math.sin(this.clock * 2.3) + Math.sin(this.clock * 3.7 + 1) * 0.6 + Math.sin(this.clock * 0.83 + 2) * 1.3;
-    // Standing still tips you over. Tilting to ride off steadies you at once.
-    const tip = this.started && w ? mix((9 + 1.6 * w) * (1 - 0.75 * Math.min(1, Math.abs(fwd) * 3)), 5 * Math.min(w, 2.4), st) : 0;
-    this.spin += (kp * (fwd * T.maxLean - this.lean) - kd * this.spin + tip * this.lean + (this.started ? (1.25 - 0.95 * st) * w * noise : 0)) * dt;
-    this.lean += this.spin * dt;
+  roll(steer, fwd, dt) {
+    const T = this.T, a = abs(steer), s = sign(steer), v = this.v; this.landT += dt; if (this.landT > 0.2) this.hops = 0;
+    // Carving.
+    if (this.charge > 0 && s !== this.side && a > 0.05) this.release();
+    if (a > 0.25 && this.shaken < 0.3) { this.side = s; this.charge = Math.min(1, this.charge + a ** 1.5 * T.charge * smooth(4, 9, v) * dt); } else this.charge = Math.max(0, this.charge - 1.1 * dt);
+    if (this.charge >= 1 !== this.full) { this.full = this.charge >= 1; if (this.full) this.emit('full'); }
+    const over = a - 0.78; this.risk = clamp(this.risk + (over > 0 && this.full ? (0.35 + over * 1.8) * T.risk * smooth(9, 16, v) : -2.5) * dt, 0, 1); if (this.risk >= 1) { this.risk = 0; this.charge = 0; this.knock(1); this.leanV += s * 5; this.emit('slip'); }
 
-    const y0 = this.y - R, sl = this.slope + (this.slopeAt(this.x, this.z, y0, c, s) - this.slope) * (1 - Math.exp(-dt / 0.045)), cos = 1 / Math.hypot(1, sl), sin = sl * cos;
-    // Hitting a slope rocks you back, dropping into one tips you forward.
-    this.spin -= clamp(sl - this.slope, -0.3, 0.3) * 0.8 * w * st; this.slope = sl;
-    this.v += (this.drive(fwd, this.ground.land ? T.grassDrag : 1) + (this.lean - fwd * T.maxLean) * 2 - T.slopePull * sin * (sin > 0 && fwd > 0 && this.v < 7 ? mix(T.climbHelp, 1, Math.max(0, this.v) / 7) : 1)) * dt;
-    if ((this.landT += dt) > T.hopWindow + 0.02) this.hops = 0;
-    this.v = clamp(this.v, -3.5, T.maxSpeed);
+    const n = 1 / hypot(1, this.sl), hill = -T.gravity * this.sl * n * 0.85, d = T.drag * v * v + 0.035 * v;
+    let acc; if (fwd > 0) acc = fwd * T.push * mix(0.55, 1, clamp(v / 7, 0, 1)) * clamp((T.pushTop - v) / 7, 0, 1) - d * (v > T.pushTop - 2 ? mix(1, T.keep, fwd) : 0.5); else acc = fwd * T.brake * (fwd < 0 ? 1 : 0) - d;
+    acc += hill; if (fwd >= 0 && v < T.cruise) acc = Math.max(acc, (T.cruise - v) * (v < 4.5 ? 4 : 0.9));                 // the rider keeps pedalling, also uphill: never stuck
+    this.v = Math.max(0, v + acc * dt); this.h -= clamp(this.cross, -1.2, 1.2) * T.gravity * 0.22 / Math.max(9, v) * dt;
+    if (this.buffer > 0) return this.jump();
 
-    const a = Math.abs(this.lean);
-    if (a > 0.8 && !this.danger) { this.danger = true; this.emit('danger'); }
-    if (a < 0.4 && this.danger) { this.danger = false; if (this.time > 3 && this.safe < -1) this.emit('save'); }
-    if (a > T.fallAngle) {
-      if (this.safe > 0) { this.lean = Math.sign(this.lean) * T.fallAngle; this.spin = 0; } else return this.crash('fall');
-    }
-    this.vx = this.v * cos * c; this.vz = this.v * cos * s; this.vy = this.v * sin;
-    this.coyote = T.coyote; this.airTime = 0; this.floor = y0;
-    if (this.buffer > 0) return this.doJump(fwd);
-
-    const nx = this.x + this.vx * dt, nz = this.z + this.vz * dt;
-    const wall = this.blocked(nx, nz, y0, STEP);
-    if (wall) return this.bump(wall, this.hit - y0, nx, nz);
-    const p = this.under(nx, nz, y0 + STEP), top = this.hit;
-    this.x = nx; this.z = nz;
-    if (!p || top < y0 - (this.v < 14 ? 0.4 : 0.25)) return this.leave();
-    // Fast over a crest: fly off it, but only when the ground really falls away. Small dips are ridden.
-    if (this.v > 6) {
-      const s2 = this.slopeAt(nx + c * 0.5, nz + s * 0.5, top + sl * 0.5, c, s), bend = (sl - s2) / 0.5 * cos * cos * cos;
-      if (bend < 1 && this.v * this.v * bend > T.gravFall * 1.25) {
-        const t = 0.2, far = this.under(nx + this.vx * t, nz + this.vz * t, top + this.vy * t + 1) ? this.hit : -1e9;
-        if (top + this.vy * t - 0.5 * T.gravFall * t * t - far > 0.3) { this.y = Math.max(top + R, this.y + this.vy * dt); return this.leave(); }
-      }
-    }
-    this.ground = p; this.y = top + R;
-    this.checkPads();
+    const f = this.v * n; this.vx = f * cos(this.h); this.vz = f * sin(this.h); this.vy = f * this.sl;
+    const nx = this.x + this.vx * dt, nz = this.z + this.vz * dt, w = this.side_(nx, nz, this.y); if (w) return this.bump(w);
+    const flyY = this.y + this.vy * dt; this.x = nx; this.z = nz; const g = this.ground_(nx, nz, this.y), q = 0.22;
+    // Off an edge or over a crest: fly when the ground really falls away. Small dips are just ridden.
+    if (flyY > g - 0.001) { const o = this.on, far = this.ground_(nx + this.vx * q, nz + this.vz * q, flyY + this.vy * q); this.on = o; if (flyY - g > 0.3 || flyY + this.vy * q - T.gravity * q * q / 2 - far > 0.25 && this.v > 7) { this.y = Math.max(g, flyY); this.takeoff(f); this.coyote = 0.15; this.emit('leave'); return; } }
+    this.y = g; this.slopes(); this.keepTrail(dt);
   }
-  drag(v) { return this.T.drag * v + this.T.dragSq * v * Math.abs(v); }
-  // Forward push for this much tilt. It starts gently, then builds, and fades out near top speed.
-  push(fwd) {
-    const T = this.T, v = Math.max(0, this.v);
-    return fwd * Math.min(T.accel * mix(T.startPush, 1, clamp(v / 7, 0, 1)), this.drag(T.topSpeed) * T.topSpeed / Math.max(1, v));
+  release() {
+    const c = this.charge, T = this.T; this.charge = 0; this.full = false; this.risk = 0; if (c < 0.15) return;
+    this.swings = this.clock - (this.swingT || -9) < 2.6 && c > 0.4 ? this.swings + 1 : 1; this.swingT = this.clock;
+    const gain = T.kick * c ** 1.7 * clamp((39 - this.v) / 18, 0, 1); this.push += gain; this.emit('kick', { power: c, side: this.side, n: this.swings });
   }
-  // Tilt decides how hard you pull, not how fast you may go: speed from hills, flips and hops is yours until drag wears it off.
-  drive(fwd, rough) {
-    const d = this.drag(this.v) * rough;
-    if (fwd < 0) return this.v > 0.3 ? fwd * this.T.brake - d : clamp((fwd * 2.5 - this.v) * 3, -4, 4);
-    if (!fwd) return (-d - Math.sign(this.v) * Math.min(this.T.settle, Math.abs(this.v))) * mix(1, 0.6, clamp((this.v - 12) / 12, 0, 1));
-    // Faster than this tilt could take you: that speed was won, so it fades slowly while you lean into it.
-    const a = this.push(fwd) - d; return a < 0 ? a * mix(1, this.T.fade, Math.min(1, fwd * 2)) : a;
-  }
-  // Something is in the way. Low things are ridden over, sides are slid along, and only a fast head-on hit throws you.
-  bump(p, h, nx, nz) {
-    const T = this.T, c = Math.cos(this.h), s = Math.sin(this.h), dir = this.v < 0 ? -1 : 1, v = Math.abs(this.v);
-    if (h <= T.climb && (h < 0.7 || v > 2 + h * 2)) {
-      const cost = clamp((h - STEP) / (T.climb - STEP), 0, 1);
-      this.x = nx; this.z = nz; this.y += h; this.floor = this.y - R; this.ground = p; this.slope *= 0.3;
-      this.v *= 1 - 0.3 * cost; this.vx = this.v * c; this.vz = this.v * s; this.vy = 0; this.spin += (0.3 + 1.1 * cost) * T.wobble * dir;
-      if (cost > 0.12) this.emit('stumble', { cost });
-      if (h > 0.6 && v > 6) { this.leave(); this.vy = 1.5 + h * 1.5; }                  // hop up onto it
-      return;
-    }
-    const n = this.wallNormal(p, this.x, this.z), into = -(c * n[0] + s * n[1]) * dir;
-    if (into < (p.look === 'tree' ? T.glance + 0.1 : T.glance)) return this.graze(n, into, dir);   // trunks are thin, so they are kinder
-    if (v > T.crashSpeed && this.safe <= 0) return this.crash('wall');
-    this.v = -dir * Math.min(3, v * 0.3); this.spin += dir * -1.2 * T.wobble * Math.min(1, v / 2); if (v > 1 && this.bonkT <= 0) this.emit('bonk'); this.bonkT = 0.3;
-  }
-  // Slide along the side of a wall or trunk: turns you to follow it and costs a little speed.
-  graze(n, into, dir) {
-    let tx = Math.cos(this.h) * dir, tz = Math.sin(this.h) * dir; const k = tx * n[0] + tz * n[1]; if (k < 0) { tx -= k * n[0]; tz -= k * n[1]; }
-    tx += n[0] * 0.04; tz += n[1] * 0.04; this.h = Math.atan2(tz * dir, tx * dir); this.v *= 1 - 0.3 * Math.max(0, into);
-    this.x += n[0] * 0.03; this.z += n[1] * 0.03;
-    const l = Math.hypot(tx, tz) || 1, v = Math.abs(this.v); this.vx = tx / l * v; this.vz = tz / l * v;
-    if (this.grazeT <= 0 && into > 0.1) { this.emit('graze', { into }); this.sideV += (this.side < 0 ? -1 : 1) * into; } this.grazeT = 0.25;
-  }
-  leave() { this.loan = 0; this.ground = null; this.jumping = false; this.flipTo = null; this.lifted = false; this.emit('leave'); }
-  doJump(fwd = 0) {
-    // Jumping again right as you land keeps the bounce. What it pays depends on the ground you came down on:
-    // a downslope pays up to a high speed, the flat only helps you up to riding speed, and a climb pays nothing.
-    const T = this.T;
-    if (T.hopBoost > 0 && this.landT <= T.hopWindow && fwd >= 0 && this.v > 4) {
-      const down = clamp(-this.landSlope / 0.18, -1, 1), cap = mix(T.hopFlat, T.hopMax, Math.max(0, down));
-      const v = this.v + T.hopBoost * Math.max(0, 1 + 2.5 * Math.min(0, down)) * clamp((cap - this.v) / 6, 0, 1), k = v / this.v; this.v = v; this.vx *= k; this.vz *= k; this.hops++; this.emit('hop', { n: this.hops, down });
-    } else this.hops = 0;
-    this.landT = 9;
-    this.ground = null; this.buffer = 0; this.coyote = 0; this.jumping = true; this.tuck = false; this.flipTo = null; this.lifted = false; this.loan = 0; this.held = 0.0001;
-    this.vy = Math.max(this.vy, 0) * 0.75 + this.T.jump; this.airTime = 0; this.emit('jump');
-  }
-  checkPads() {
-    if (this.padT > 0) return;
-    for (const p of this.level.pads) if (Math.hypot(this.x - p.x, this.z - p.z) < 1.5 && Math.abs(this.y - R - p.y) < 0.6) {
-      const c = Math.cos(this.h), s = Math.sin(this.h), v = Math.max(this.v, 9.5);
-      this.ground = null; this.v = v; this.vx = v * c; this.vz = v * s; this.vy = p.power; this.jumping = false; this.flipTo = null; this.lifted = false;
-      this.padT = 0.4; this.coyote = 0; this.airTime = 0; this.emit('spring', { p }); return;
-    }
+  knock(k) { if (this.safe > 0) k *= 0.4; this.shaken = Math.min(1.1, this.shaken + k); this.saveT = 3; }
+  takeoff(v) { this.ground = false; this.v = v; this.air = 0; this.flip = null; this.flipped = false; this.wall = null; this.loan = 0; this.risk = 0; this.coyote = 0; this.jumped = false; }
+  jump() {
+    const T = this.T, f = this.v / hypot(1, this.sl), up = f * this.sl; if (this.charge > 0.15) this.release(); this.buffer = 0; let n = 0;
+    // A timed hop: jumping again right as you land. The land decides what it pays.
+    if (this.landT < 0.15 && this.fwd > -0.3) { const down = clamp(-this.landSl / 0.18, 0, 1), cap = mix(T.hopFlat, T.hopMax, down); this.push += T.hop * clamp((cap - this.v) / 5, 0, 1) * (this.landSl > 0.15 ? 0.3 : 1); n = ++this.hops; } else this.hops = 0;
+    this.takeoff(f); this.vy = Math.max(0, up) * 0.8 + T.jump; this.jumped = true; this.landT = 9; this.emit(n ? 'hop' : 'jump', { n });
   }
 
-  // Rising is floaty while you hold, falling is quick. Tilting forward brings you down sooner, tilting back floats a little.
-  gravity(vy, fwd, hold, t) {
-    const T = this.T; if (vy > 0) return this.jumping ? (hold && t < T.holdTime ? T.gravHold : hold ? T.gravFall : T.gravRise) : T.gravLaunch;
-    return T.gravFall * (hold ? 0.88 : 1) * (1 + (fwd > 0 ? T.airDive : T.airFloat) * fwd);
-  }
-  // Front flip: long and flat. Its extra speed is on loan, and only a downhill landing lets you keep it.
-  // Backflip: trades speed for height, so the faster you come in the higher it goes.
-  flipKick(dir) {
-    const T = this.T, c = Math.cos(this.h), s = Math.sin(this.h), f = Math.max(0, this.vx * c + this.vz * s); this.lifted = true; this.jumping = false;
-    let d; if (dir > 0) { this.vy = this.liftTo(1); d = Math.min(T.flipDash, Math.max(0, T.maxSpeed - f)); this.loan += d; } else { this.vy = this.liftTo(-1); d = -f * T.backCost; }
-    this.vx += c * d; this.vz += s * d; this.v = f + d;
-  }
-  // What a flip started now would meet, at the speed it leaves you with.
-  aheadFlip(dir, lift) {
-    const T = this.T, x = this.vx, z = this.vz, k = this.lifted ? 1 : dir < 0 ? 1 - T.backCost : 1 + T.flipDash / Math.max(4, this.v); this.vx *= k; this.vz *= k;
-    const a = this.ahead(0.4, lift); this.vx = x; this.vz = z; return a;
-  }
-  liftTo(dir) { const T = this.T; return dir > 0 ? Math.max(this.vy, Math.min(this.vy + 9, T.flipLift)) : Math.max(this.vy, Math.min(T.backMax, T.backLift + 0.35 * Math.max(0, this.v))); }
-
-  stepAir(fwd, rate, hold, dt) {
-    const T = this.T;
-    this.coyote -= dt; this.airTime += dt;
-    if (this.buffer > 0 && this.coyote > 0) return this.doJump();
-    // A tap saved for a wall or a landing that never came is looked at again.
-    if (this.wallTap > 0 && (this.wallTap -= dt) <= 0 && !this.cling) this.buffer = T.buffer;
-    // Touching a wall: a tap now kicks off it, otherwise you drop.
-    if (this.cling) {
-      const c = this.cling; c.t += dt; this.vy = Math.max(this.vy - 9 * dt, -4);
-      if (this.buffer > 0 || this.wallTap > 0) { this.vx = c.vx; this.vz = c.vz; return this.wallKick(c.n); }
-      const b = this.y - R + this.vy * dt, p = this.under(this.x, this.z, this.y - R + 0.08);
-      if (c.t > T.wallWindow || p && b <= this.hit) {                    // no kick: bounce back off it, unless you slammed into it
-        if (c.hit > T.crashSpeed + 3 && this.safe <= 0) return this.crash('wall');
-        this.cling = null; this.vx = c.n[0] * 2.5; this.vz = c.n[1] * 2.5; this.v = this.vx * Math.cos(this.h) + this.vz * Math.sin(this.h); this.emit('bonk'); return;
-      }
-      this.y = b + R; return;
-    }
-    // Brushed along a wall a moment ago: a tap still kicks off it.
-    if (this.brush && ((this.brush.t += dt) > T.wallWindow || T.wallJump <= 0)) this.brush = null;
-    if (this.brush && (this.buffer > 0 || this.wallTap > 0)) { this.vx = this.brush.vx; this.vz = this.brush.vz; return this.wallKick(this.brush.n); }
-    this.vy = Math.max(this.vy - this.gravity(this.vy, fwd, hold, this.airTime) * dt, -32);
-    // Steering bends the flight path a little; leaning stretches or shortens it.
-    const cr = Math.cos(rate * dt), sr = Math.sin(rate * dt), vx = this.vx * cr - this.vz * sr, vz = this.vx * sr + this.vz * cr;
-    const c = Math.cos(this.h), s = Math.sin(this.h), f = vx * c + vz * s, push = fwd > 0 ? (f < T.topSpeed * 0.8 ? Math.min(fwd * T.airPush, this.push(fwd) * T.airDrive) * dt : 0) : this.flipTo !== null && this.flipDir < 0 ? 0 : -Math.min(Math.max(0, f - 2), -fwd * T.airBrake * dt);
-    this.vx = vx + c * push; this.vz = vz + s * push; this.v = f + push;
-
-    // Tap in the air = flip, the way you are leaning. Keep holding, or tap again, for another turn.
+  // What this flight meets first: seconds to the ground, or to a wall.
+  ahead(t) { let { x, y, z, vy } = this; const q = 0.02; for (let k = q; k <= t; k += q) { vy -= this.T.gravity * q; x += this.vx * q; z += this.vz * q; y += vy * q; const w = this.side_(x, z, y); if (w && !(w.top < y + 0.95) && (w.nx * this.vx + w.nz * this.vz) < -2) return { wall: k, o: w.o }; if (y <= this.ground_(x, z, y + 0.3)) return { land: k }; } return {}; }
+  fly(fwd, hold, dt) {
+    const T = this.T; this.air += dt; this.coyote -= dt;
+    if (this.wall && (this.wall.t += dt) > 0.2) this.wall = null;
     if (this.buffer > 0) {
-      const dir = fwd < 0 ? -1 : 1, next = this.ahead(0.3), lift = this.lifted ? this.vy : this.liftTo(dir);
-      // Close to landing the tap is the next jump. So is one that comes too late to get a flip round.
-      const late = this.vy < 0 && next.land <= T.earlyHop || this.flipTo === null && this.aheadFlip(dir, lift).land;
-      if (T.wallJump > 0 && next.wall <= T.wallWindow) { this.buffer = 0; this.wallTap = next.wall + 0.06; }
-      else if (late) { this.buffer = 0; this.wallTap = (this.ahead(0.6).land || 0.4) + 0.06; }
-      else {
-        this.buffer = 0;
-        if (this.flipTo === null) {
-          this.flipDir = dir; this.flipTo = (Math.round(this.lean / TAU) + dir) * TAU;
-          if (!this.lifted) this.flipKick(dir);
-          this.emit('flip', { dir });
-        } else if ((this.flipTo - this.lean) * this.flipDir < TAU) { this.flipTo += this.flipDir * TAU; this.emit('flip', { dir: this.flipDir }); }
+      if (this.coyote > 0) { this.sl = this.v > 1 ? clamp(this.vy / this.v, -0.6, 0.6) : 0; return this.jump(); }
+      if (this.wall && (this.wall.o.look === 'slab' || this.flipped || fwd >= -0.22)) return this.wallKick(this.wall);
+      const a = this.ahead(0.2);
+      // Near a wall the tap waits for it. Near the ground it is the next jump. Otherwise it is a flip.
+      const back = fwd < -0.22, go = !this.flipped && back && a.wall && a.o.look !== 'slab';                              // leaning back at a rock means up, not off
+      if (a.wall && !go) this.buffer = Math.max(this.buffer, 0.05); else if (a.land && (a.land < 0.17 || this.flipped)) this.buffer = Math.max(this.buffer, 0.05); else if (!this.flipped) this.doFlip(back ? -1 : 1);
+    }
+    const up = this.vy > 0, g = T.gravity * (up ? this.jumped && !this.flipped ? hold && this.air < T.holdTime ? 0.42 : hold ? 1 : 1.45 : 1 : this.flipped && this.flipDir > 0 ? 0.72 : 1.05 + 0.25 * Math.max(0, fwd) + 0.12 * Math.min(0, fwd));
+    this.vy = Math.max(-34, this.vy - g * dt);
+    this.v = clamp(this.v + (fwd > 0 ? this.v < T.pushTop ? fwd * 4 : 0 : fwd * (this.flipped && this.flipDir < 0 ? 0 : 7)) * dt, 0, T.maxSpeed);    // a little say over how far you go
+    this.vx = this.v * cos(this.h); this.vz = this.v * sin(this.h);
+    if (this.flip) { this.flip.t += dt; if (this.flip.t >= this.flip.len) this.flip = null; }
+    const nx = this.x + this.vx * dt, nz = this.z + this.vz * dt, ny = this.y + this.vy * dt, w = this.side_(nx, nz, ny);
+    if (w && !(w.o.l && topOf(w.o, this.x, this.z) < this.y + 0.05 && inside(w.o, this.x, this.z))) {
+      if (w.top - ny < 0.95 && this.vy < 7) { this.x = nx - w.nx * 0.35; this.z = nz - w.nz * 0.35; this.y = w.top; this.vy = 0; return this.land(true); }         // clip the lip: helped up
+      const into = -(this.vx * w.nx + this.vz * w.nz); if (into > 0) {
+        this.wall = { nx: w.nx, nz: w.nz, vx: this.vx, vz: this.vz, t: 0, v: this.v, o: w.o }; if (this.buffer > 0) return this.wallKick(this.wall);
+        const tx = this.vx + w.nx * into, tz = this.vz + w.nz * into, sp = hypot(tx, tz); if (into > 5) { this.emit('bonk', { into }); if (w.o.look !== 'slab') this.knock(into / 30); } this.v = sp * 0.9; if (sp > 1.5) this.h = Math.atan2(tz, tx); else this.v = 0;
       }
-    }
-    this.tuck = this.flipTo !== null;
-    if (this.tuck) {
-      const left = (this.flipTo - this.lean) * this.flipDir;
-      if (left < 1 && hold && this.held > 0.25) { this.flipTo += this.flipDir * TAU; this.emit('flip', { dir: this.flipDir }); }
-      else if (left < 0.75) { this.flipTo = null; this.tuck = false; }
-      this.spin += (this.flipDir * T.spin - this.spin) * Math.min(1, 22 * dt);
-    }
-    if (!this.tuck) {
-      const to = Math.round((this.lean + this.spin * 0.06) / TAU) * TAU + fwd * 0.3;
-      this.spin += (110 * (to - this.lean) - 19 * this.spin) * dt;
-    }
-    this.lean += this.spin * dt;
-
-    const pb = this.y - R, nx = this.x + this.vx * dt, nz = this.z + this.vz * dt, b = pb + this.vy * dt;
-    const wall = this.blocked(nx, nz, b, 0.02);
-    if (wall && this.hit > pb + 0.06) {
-      // Clip the lip of a ledge: a near miss gets helped up, a real miss bonks.
-      if (this.hit - b < 1) { this.x = nx; this.z = nz; this.y = this.hit + R; return this.land(wall); }
-      const n = this.wallNormal(wall, this.x, this.z), hit = -(this.vx * n[0] + this.vz * n[1]), into = hit / (Math.hypot(this.vx, this.vz) || 1);
-      if (this.wallTap > 0) return this.wallKick(n);
-      if (into < T.glance) { this.brush = { t: 0, n, vx: this.vx, vz: this.vz }; this.y = b + R; return this.graze(n, into, this.v < 0 ? -1 : 1); }
-      this.cling = { t: 0, n, hit, vx: this.vx, vz: this.vz }; this.vx = this.vz = this.v = 0; this.flipTo = null; this.emit('touch'); return;
-    }
-    this.x = nx; this.z = nz; this.y = b + R;
-    const p = this.under(nx, nz, pb + 0.08);
-    if (p && b <= this.hit) {
-      const top = this.hit, sl = this.slopeAt(nx, nz, top, c, s);
-      if (this.vy <= this.v * sl + 0.01) { this.y = top + R; this.slope = sl; return this.land(p); }
-      this.y = Math.max(this.y, top + R);
-    }
-    if (this.y < this.floor - 40) this.crash('drop');
+      this.x += w.nx * Math.max(0.01, w.out * 0.3); this.z += w.nz * Math.max(0.01, w.out * 0.3); this.y = Math.max(ny, height(this.x, this.z));
+    } else { this.x = nx; this.z = nz; this.y = ny; }
+    const g0 = this.ground_(this.x, this.z, Math.max(this.y, this.y - this.vy * dt)); if (this.y <= g0) { this.y = g0; this.land(false); }
   }
-
-  land(p) {
-    const T = this.T, sl = this.slopeAt(this.x, this.z, this.y - R, Math.cos(this.h), Math.sin(this.h)), c = 1 / Math.hypot(1, sl), sn = sl * c;
-    const before = this.v - this.loan, down = clamp(-sl / 0.25, 0, 1); this.v -= this.loan * (1 - down) * T.dashCost; this.loan = 0;
-    const run = this.v * c + this.vy * sn, impact = Math.max(0, this.v * sn - this.vy * c);
-    const turns = Math.round(this.lean / TAU), err = this.lean - turns * TAU, flips = Math.abs(turns), air = this.airTime;
-    this.lean = err; this.brush = null; if (this.wallTap > 0) { this.wallTap = 0; this.buffer = Math.max(this.buffer, 0.03); }   // tapped just before landing: jump now
-    if (Math.abs(err) > T.landOK && this.safe <= 0) return this.crash('bail');
-    const perfect = Math.abs(err) < T.landPerfect;
-    this.lean = clamp(err, -0.85, 0.85);
-    this.ground = p; this.jumping = false; this.tuck = false; this.flipTo = null; this.slope = sl;
-    this.v = Math.max(run, Math.min(this.v, 3));
-    this.landT = perfect && air > 0.3 ? 0 : 9; this.landSlope = sl;
-    if (perfect) this.spin *= 0.2; else { this.spin = clamp(err * 3, -2.5, 2.5); this.v *= 1 - 0.35 * clamp((Math.abs(err) - T.landPerfect) / (T.landOK - T.landPerfect), 0.1, 1); }
-    // A heavy landing jolts you, so brace by leaning against it.
-    if (this.safe <= 0) this.spin += clamp((impact - 12) * 0.07, 0, 0.9) * T.wobble * (this.v < 0 ? -1 : 1);
-    if (flips) this.flips += flips;
-    // Coming down along a slope turns the fall into speed. Say so, louder for each one in a row.
-    const gain = this.v - before;
-    if (perfect && air > 0.3 && sl < -0.06 && gain > 1.2) { this.flow++; this.flowT = 5; this.emit('smooth', { gain, n: this.flow }); } else if (!perfect || sl > 0.12) this.flow = 0;
-    this.emit('land', { impact, flips, dir: Math.sign(turns), perfect, air });
-    this.checkPads();
+  doFlip(dir) {
+    const T = this.T; this.buffer = 0; this.flipped = true; this.flipDir = dir; this.flip = { dir, t: 0, len: dir > 0 ? 0.55 : 0.62 };
+    if (dir > 0) { this.vy = Math.max(this.vy, T.frontUp); this.loan = Math.min(T.frontPush, Math.max(0, T.maxSpeed - this.v)); this.v += this.loan; } else { this.vy = Math.max(this.vy, T.backUp); this.v *= T.backKeep; }
+    this.emit('flip', { dir });
   }
-
-  crash(kind) {
-    this.falls++; this.mode = 'crash'; this.crashT = 0; this.danger = false; this.ground = null;
-    this.emit('crash', { kind, vx: this.vx, vy: this.vy, vz: this.vz, lean: this.lean });
+  wallKick(w) {
+    const T = this.T; let vx = w.vx, vz = w.vz; const into = vx * w.nx + vz * w.nz; vx -= 2 * into * w.nx; vz -= 2 * into * w.nz; const sp = Math.max(10, w.v * T.wallKeep); this.h = Math.atan2(vz, vx); this.takeoff(sp); this.vy = T.wallUp; this.buffer = 0; this.x += w.nx * 0.1; this.z += w.nz * 0.1; this.vx = cos(this.h) * sp; this.vz = sin(this.h) * sp; this.leanV = 0; this.emit('wall', { nx: w.nx, nz: w.nz });
   }
+  land(lip) {
+    const T = this.T; this.ground_(this.x, this.z, this.y + 0.1); this.slopes(); const n = 1 / hypot(1, this.sl), down = clamp(-this.sl / 0.25, 0, 1), before = this.v; this.v -= this.loan * (1 - down); this.loan = 0;
+    const hit = lip ? 2 : Math.max(0, (before * this.sl - this.vy) * n), run = lip ? this.v : Math.max(this.v * 0.55, (this.v + this.vy * this.sl) * n), gain = run - before, air = this.air; this.v = run; this.ground = true; this.vy = 0; this.wall = null;
+    const f = this.flip; this.flip = null; let clean = true; if (f && f.t < f.len * 0.8) { clean = false; if (f.t < f.len * 0.45 && this.safe < 0) return this.crash('bail'); this.knock(0.7); }
+    if (hit > 23) { clean = false; this.knock(clamp((hit - 23) / 12, 0.15, 0.95)); } this.landT = air > 0.25 ? 0 : 9; this.landSl = this.sl;
+    if (air > 0.12) this.emit('land', { hit, air, clean, gain, flip: this.flipped ? this.flipDir : 0, smooth: clean && air > 0.35 && gain > 1.2 }); this.flipped = false;
+  }
+  // Riding into something. Things never kill you by brushing them: you slide along and wobble. Only a trunk hit square and fast throws you.
+  bump(w) {
+    const into = -(cos(this.h) * w.nx + sin(this.h) * w.nz), v = this.v; this.x += w.nx * w.out; this.z += w.nz * w.out; if (into <= 0) return;
+    if (into > 0.82 && v > 19 && w.o.rad && this.safe < 0) return this.crash('hit');
+    const tx = cos(this.h) + w.nx * into, tz = sin(this.h) + w.nz * into; if (into > 0.9) { if (v > 3) { this.emit('bonk', { into: v }); this.knock(0.3 + v / 45); } this.v = 2; this.h += (this.clock * 7 % 2 < 1 ? 1 : -1) * 0.9; } else { this.h = Math.atan2(tz + w.nz * 0.06, tx + w.nx * 0.06); this.v *= 1 - 0.35 * into; if (v * into > 4) { this.emit('bonk', { into: v * into }); this.knock(v * into / 32); } }
+  }
+  crash(kind) { this.falls++; this.mode = 'crash'; this.crashT = 0; this.emit('crash', { kind, side: sign(this.lean) || 1, v: this.v }); this.flip = null; this.push = 0; this.charge = 0; }
+  keepTrail(dt) { if ((this.trailT += dt) < 0.2 || this.shaken > 0.2 || this.on && this.on.look !== 'rock' || height(this.x, this.z) < 0.4) return; this.trailT = 0; this.trail.push([this.x, this.z, this.h, this.v, this.y]); if (this.trail.length > 30) this.trail.shift(); }
+  // After a fall: a moment before it, already rolling. Fall again right away and it goes further back.
+  back() { this.wet = false; this.fail(); const again = this.clock - (this.backT || -99) < 5, t = this.trail; this.backT = this.clock; const p = t[Math.max(0, t.length - (again ? 16 : 7))]; if (!p) return this.toFlag(); const old = t.slice(0, Math.max(1, t.length - 7)); this.put(p[0], p[1], p[2], clamp(p[3], 8, 15), p[4]); this.trail = old; this.emit('up', {}); }
 
+  // The runaway star keeps just ahead: it waits if you fall behind and bolts when you are close.
+  runner(dt) {
+    const s = stars.find(s => s.run !== undefined), r = this.run; if (this.starGot.has(s.id)) return; const x = cos(r.t) * RING, z = sin(r.t) * RING, d = hypot(x - this.x, z - this.z);
+    if (!r.awake && d < 16) { r.awake = true; this.emit('bolt'); } const want = !r.awake ? 0 : d > 55 ? 3 : d > 28 ? 13 : 19; r.v += clamp(want - r.v, -14 * dt, 11 * dt); if (r.awake && d > 110) { r.awake = false; } r.t += r.v / RING * dt; r.hop = abs(sin(this.clock * (r.v > 1 ? 9 : 2.5))) * (r.v > 1 ? 0.7 : 0.25); s.x = x; s.z = z; s.y = height(x, z) + 1.3 + r.hop;
+  }
   collect() {
-    const L = this.level, cy = this.y + 0.9;
-    const near = (q, r) => { const dx = q[0] - this.x, dz = q[2] - this.z, dy = Math.max(0, Math.abs(q[1] - cy) - 0.7); return dx * dx + dz * dz + dy * dy < r * r; };
-    for (let i = 0; i < L.coins.length; i++) if (!this.coinGot[i] && near(L.coins[i], 1.25)) { this.coinGot[i] = 1; this.coins++; this.emit('coin', { i }); }
-    for (let i = 0; i < L.stars.length; i++) if (!this.starGot[i] && near(L.stars[i], 1.8)) { this.starGot[i] = 1; this.stars++; this.emit('star', { i }); }
-    if (!this.ground || this.mode !== 'ride') return;
-    for (let i = this.check + 1; i < L.checks.length; i++) { const q = L.checks[i]; if (Math.hypot(this.x - q.x, this.z - q.z) < 6 && Math.abs(this.y - q.y) < 3) { this.check = i; this.emit('check', { i }); } }
-    const f = L.finish;
-    if ((this.x - f.x) * Math.cos(f.h) + (this.z - f.z) * Math.sin(f.h) > 0 && Math.hypot(this.x - f.x, this.z - f.z) < 12 && Math.abs(this.y - f.y) < 3) { this.mode = 'done'; this.emit('finish'); }
+    const y = this.y + 0.9, hit = (p, r) => abs(p[0] - this.x) < r && abs(p[2] - this.z) < r && abs(p[1] - y) < r + 0.5;
+    for (let i = 0; i < coins.length; i++) if (!this.coinGot.has(i) && hit(coins[i], 1.7)) { this.coinGot.add(i); this.emit('coin', { i }); if (this.coinGot.size === 100) this.star(stars.find(s => s.id === 'coins')); }
+    for (let i = 0; i < gems.length; i++) if (!this.gemGot.has(i) && hit(gems[i], 2.3)) { this.gemGot.add(i); this.emit('gem', { i, n: this.gemGot.size }); }
+    for (const s of stars) if (!s.hidden && !this.starGot.has(s.id) && !(s.locked && this.gemGot.size < gems.length) && hit([s.x, s.y, s.z], 2.1)) this.star(s);
+    for (const f of flags) if (f !== this.flag && this.ground && hypot(f.x - this.x, f.z - this.z) < 7) { this.flag = f; this.emit('flag', { f }); }
   }
+  star(s) { if (this.starGot.has(s.id)) return; this.starGot.add(s.id); this.emit('star', { s, n: this.starGot.size }); }
 }
+

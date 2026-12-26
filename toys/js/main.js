@@ -4,9 +4,9 @@ import { TUNE } from './tuning.js';
 import { Ride, R } from './sim.js';
 import { World, Trail, Dust, Flakes, LOOK } from './view.js';
 import { Sound } from './sound.js';
-import { Input } from '../../js/input.js';
-import { handOver, startClock } from '../../js/clock.js';
-import { buildRider } from '../../js/world.js';
+import { Input } from '../../old/js/input.js';
+import { handOver, startClock } from '../../old/js/clock.js';
+import { buildRider } from '../../old/js/world.js';
 
 const $ = id => document.getElementById(id), touch = matchMedia('(pointer:coarse)').matches;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, t) => a + (b - a) * t, ease = (r, dt) => 1 - Math.exp(-r * dt);

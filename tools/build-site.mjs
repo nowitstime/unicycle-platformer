@@ -1,11 +1,11 @@
-// Copies the game into _site for GitHub Pages and stamps every script and style address with the version.
+// Copies the game, the old game and the toys into _site for GitHub Pages and stamps every script and style address with the version.
 // Pages lets browsers keep files for 10 minutes; without the stamp a phone could mix old and new scripts after an update.
 import fs from 'fs';
 
 const version = (process.argv[2] || 'dev').slice(0, 7), out = '_site';
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out);
-for (const f of ['js', 'style.css', 'new/js', 'new/style.css']) fs.cpSync(f, `${out}/${f}`, { recursive: true });
+for (const f of ['js', 'style.css', 'old/js', 'old/style.css', 'toys/js', 'toys/style.css']) fs.cpSync(f, `${out}/${f}`, { recursive: true });
 
 // Stamps one page: its import map gets a versioned address for every script in dirs, given as seen from that page.
 function page(dir, dirs) {
@@ -28,5 +28,9 @@ function page(dir, dirs) {
   fs.writeFileSync(`${out}/${dir}index.html`, html);
 }
 page('', ['./js']);
-page('new/', ['./js', '../js']);
+page('old/', ['./js']);
+page('toys/', ['./js', '../old/js']);
+// The toys used to live at new/. Links to that address still work.
+fs.mkdirSync(`${out}/new`);
+fs.writeFileSync(`${out}/new/index.html`, '<!DOCTYPE html><meta charset="utf-8"><title>Moved</title><meta http-equiv="refresh" content="0;url=../toys/"><a href="../toys/">The toys moved here</a>');
 console.log(`Built ${out} at version ${version}`);

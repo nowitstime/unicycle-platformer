@@ -1,5 +1,5 @@
 // Sounds for the two toys, made in code on top of the first game's.
-import { Audio } from '../../js/audio.js';
+import { Audio } from '../../old/js/audio.js';
 const NOTES = [0, 2, 4, 7, 9], note = n => 262 * 2 ** ((NOTES[n % 5] + 12 * Math.floor(n / 5)) / 12);
 export class Sound extends Audio {
   start() { const had = this.c; super.start(); if (had || !this.c) return; this.air = this.wind; const c = this.c, g = this.hum = c.createGain(), o = this.osc = c.createOscillator(), o2 = this.osc2 = c.createOscillator(); g.gain.value = 0; o.type = 'triangle'; o2.type = 'sine'; o.connect(g); o2.connect(g); g.connect(this.out); o.start(); o2.start(); }

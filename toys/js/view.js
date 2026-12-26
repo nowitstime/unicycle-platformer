@@ -1,7 +1,7 @@
 // Draws the land and everything on it. A fixed set of strips is reused forever: when one falls behind you it is
 // rebuilt ahead, a few rows per frame, so no single frame has to do much.
 import * as THREE from 'three';
-import { Mesher, M } from '../../js/world.js';
+import { Mesher, M } from '../../old/js/world.js';
 import { CHUNK, mix, smooth, rng } from './land.js';
 
 export const LOOK = {
